@@ -69,7 +69,7 @@ func agentCommand(ctx context.Context, cfg *Config, prompt, schema string, readO
 		}
 		cmd := exec.CommandContext(ctx, "copilot", args...)
 		cmd.Stdin = strings.NewReader(prompt + resultInstruction(schema))
-		cmd.Env = append(os.Environ(), "AGENTCTL_DIR="+appRoot)
+		cmd.Env = append(os.Environ(), "AGENTCTL_DIR="+appRoot, "KUBECONFIG="+os.DevNull)
 		return cmd, nil
 	}
 	// --setting-sources project,local keeps your personal plugins, hooks and MCP servers out of the bot.
@@ -83,7 +83,7 @@ func agentCommand(ctx context.Context, cfg *Config, prompt, schema string, readO
 		"--max-budget-usd", fmt.Sprint(cfg.MaxBudgetUSD), "--output-format", "stream-json", "--verbose",
 		"--json-schema", schema)
 	cmd.Stdin = strings.NewReader(prompt)
-	cmd.Env = append(os.Environ(), "AGENTCTL_DIR="+appRoot)
+	cmd.Env = append(os.Environ(), "AGENTCTL_DIR="+appRoot, "KUBECONFIG="+os.DevNull)
 	return cmd, nil
 }
 

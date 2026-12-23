@@ -95,6 +95,10 @@ func boardUpdate(path, key string, set func(*Card), activity ...string) error {
 			c.Activity = c.Activity[len(c.Activity)-boardActivityLines:]
 		}
 	}
+	return saveBoard(path, board)
+}
+
+func saveBoard(path string, board map[string]*Card) error {
 	data, err := json.MarshalIndent(board, "", " ")
 	if err != nil {
 		return err

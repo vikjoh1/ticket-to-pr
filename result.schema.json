@@ -4,6 +4,7 @@
     "status": {
       "type": "string",
       "enum": [
+        "kubectl",
         "scouted",
         "planned",
         "built",

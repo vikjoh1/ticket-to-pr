@@ -55,6 +55,8 @@ Check the host login with `codex login status`. Use a recent Codex CLI (tested f
 
 For **Explain** in Docker, run `docker compose exec board codex login --device-auth` once after starting the board. The login lives in a separate Docker volume. Use `docker compose exec board codex logout` to remove it. Host runs work independently of this login. Explain uses the CLI default model in read-only mode with a ten-minute timeout.
 
+If an older board reports that `/home/board/.codex/profile` does not exist, run `GH_TOKEN=$(gh auth token) docker compose up -d board` from this repo. Compose creates the private profile after mounting the existing login volume. Check `docker compose exec board codex login status` and sign in if needed. Reload the PR explanation page to retry.
+
 ### 3. Try it
 1. Add the `bot` label to an issue on your project board, in one of your `allowed_repos`.
 2. Run `agentctl run`. It works on one ticket and ends with a PR, questions on the issue, or a failure comment.
@@ -118,6 +120,21 @@ The scout, planner and reviewer must leave the checkout unchanged. Go checks sna
 - `bot-failed`: read the comment and the log in `~/.ticket-to-pr/logs/`, then fix the ticket or ticket-to-pr and add `bot` again (`bot-pr-ready` if the run was addressing PR feedback). On the same machine the next run continues from the unpushed work in `<work_dir>/runs/`, unless someone pushed to the branch since. Delete that ticket's folder there to start over.
 - Branches are named `feat/<number>-<title>`, or `fix/...` when a label contains bug or fix. Re-running a ticket reuses its linked branch.
 
+## Reset one ticket
+
+To start an open issue over, preview the recorded local state, then run the interactive command.
+
+```sh
+agentctl reset dotfiles#1 --dry-run
+agentctl reset dotfiles#1
+```
+
+Type `dotfiles#1` at the confirmation prompt. Enter cancels. The preview runs offline. After confirmation, the command checks GitHub and the working tree. It refuses active runs, merged PRs, unexpected branches, local changes (including ignored files) and mismatched remote tips.
+
+Reset closes the recorded PR, deletes the ticket branch locally and on GitHub, removes the worktree, clears bot labels and removes the local card, run logs and cached explanations. The issue stays open on the project with its comments. Lesson notes and a recovery ref under `refs/ticket-to-pr/reset/<issue number>/<commit>` remain in the local installation. If a step fails, inspect the error and retry. A partial reset can already have changed GitHub.
+
+To queue the issue again, add the trigger label and run `agentctl run`.
+
 ## Adding a lesson
 The bot reads one lessons file per repo at the start of each run. Only you can change these files.
 
@@ -150,3 +167,36 @@ Use a trusted checkout and a dedicated OS account for unattended runs. Logs may 
 - **Copilot** needs a CLI supporting JSON events, plugins, unattended execution and `--max-ai-credits`. Each stage receives the remaining credits. If fewer than 30 remain, the next stage cannot start. Copilot returns the report as a final JSON object.
 
 Runs finish without waiting for remote CI. Check the PR and CI results before merging.
+
+## Optional Kubernetes access
+
+The host runs scoped `kubectl` requests for Codex, Claude and Copilot. The integration starts disabled. Add a section like this to `config.local.toml`, replacing the context and repository with your own. The repository must also appear in the top-level `allowed_repos`.
+
+```toml
+[kubernetes]
+enabled = false
+context = "homelab"
+kubeconfig = "~/.kube/ticket-to-pr.yaml"
+mode = "flux"
+allowed_repos = ["me/homelab"]
+allowed_namespaces = ["media", "monitoring"]
+allowed_deployments = ["media/fileshare"]
+allow_read = true
+allow_logs = false
+allow_write = true
+```
+
+1. Check the context with `kubectl config get-contexts`. The target namespaces must already exist. Review the generated permissions with `agentctl kube setup --dry-run`. This preview works offline.
+2. Run `agentctl kube setup` from the host with an account that can provision the permissions. Confirm the printed context. Setup applies the `ticket-to-pr` namespace and ServiceAccount, plus a Role and RoleBinding in each configured namespace. It requests a one-hour token, writes a dedicated mode-0600 kubeconfig and enables the integration after a pod access check.
+3. Check access with `agentctl kube status`. Renew with `agentctl kube login`. Runs use the dedicated credential and check access before claiming a ticket in an enabled repo. Other repos continue independently. Setup and renewal use the operator's kubeconfig. Never point the bot at an admin kubeconfig.
+4. Label an issue and run `agentctl run`. For example, ask it to investigate a failing pod in media, check events, update the application manifest and validate the fix.
+
+Each stage can ask the host for up to two batches of four requests. Supported reads cover pods, services, events, workloads and HelmReleases. Describe returns selected status fields. Client validation accepts one namespaced application manifest in the checkout. Optional pod logs are limited to 60 lines and 8192 bytes. Results go to the model as untrusted text. Redaction is best effort. Leave logs disabled if workloads may log sensitive data.
+
+Only the builder can request a live write. Each operation requires typing the exact action and target on the controlling terminal. Declining or running without a terminal results in a request for clarification. A live change takes effect **before PR review** and is not rolled back by a failed run or `agentctl reset`. Use this for tickets involving a repository change. A restart alone does not produce a PR.
+
+- In `flux` mode, keep persistent changes in Git for Flux to deploy after merge. The only permitted live write is a restart of a listed Deployment.
+- In `direct` mode the builder can also request server-side apply of a listed apps/v1 Deployment. Review the printed object carefully before approving. The host applies those same bytes.
+- The host has no operations for deleting resources, reading Secrets, executing inside pods or changing RBAC during a run. Kubernetes grants Deployment patch permission at the resource level. Anyone with the token can change the named workload's pod template. Use a dedicated machine or account and trusted repos. Processes running as the same OS user may be able to read local credentials. The command restrictions are not OS isolation.
+
+Set `enabled = false` to stop brokered access. To change granted permissions, rerun setup. Remove stale `ticket-to-pr` RoleBindings and Roles from namespaces you remove. Disabling the integration alone leaves cluster permissions in place.

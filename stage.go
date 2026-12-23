@@ -31,7 +31,7 @@ func stageResult(role string, out runOutput, provider string) (Result, error) {
 		"scout": {"scouted"}, "orchestrator": {"planned"}, "builder": {"built"},
 		"tester": {"pass", "fail", "blocked"}, "reviewer": {"approved", "changes_required"},
 	}
-	if r.Status != "failed" && r.Status != "needs_info" && !contains(allowed[role], r.Status) {
+	if r.Status != "kubectl" && r.Status != "failed" && r.Status != "needs_info" && !contains(allowed[role], r.Status) {
 		return Result{}, fmt.Errorf("unexpected verdict")
 	}
 	if r.Status == "blocked" || r.Status == "fail" && strings.Contains(strings.ToLower(r.Summary), "could not run") {
@@ -103,7 +103,7 @@ func (w *workflow) charge(out runOutput) error {
 	}
 }
 
-func (w *workflow) stage(ctx context.Context, role string) Result {
+func (w *workflow) session(ctx context.Context, role string) Result {
 	fail := func(err error) Result {
 		fmt.Fprintln(w.stderr, role, err)
 		return failure(role + ": " + err.Error())
@@ -215,6 +215,9 @@ func (w *workflow) stage(ctx context.Context, role string) Result {
 	result, err := stageResult(role, out, cfg.Agent)
 	if err != nil {
 		return fail(err)
+	}
+	if result.Status == "kubectl" {
+		return result
 	}
 	w.reports[role] = result.Status + "\n" + result.Summary
 	if strings.TrimSpace(result.Lessons) != "" && !contains(w.lessons, result.Lessons) {

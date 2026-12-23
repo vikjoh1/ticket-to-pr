@@ -36,7 +36,7 @@ func codexCommand(ctx context.Context, model, prompt string, explain, readOnly b
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
-	cmd.Env = []string{}
+	cmd.Env = []string{"KUBECONFIG=" + os.DevNull}
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		switch key {

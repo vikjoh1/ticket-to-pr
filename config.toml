@@ -19,3 +19,16 @@ codex_timeout_minutes = 45 # wall-clock limit, independent of token usage
 orchestrator_model = "" # yours, from agentctl setup
 # docker-compose.yml mounts this folder: change it there too.
 work_dir = "~/.ticket-to-pr"
+
+# Optional host-side kubectl access. Copy this section to config.local.toml.
+[kubernetes]
+enabled = false
+context = ""
+kubeconfig = "~/.kube/ticket-to-pr.yaml"
+mode = "flux" # flux deploys from Git. direct also permits approved Deployment apply.
+allowed_repos = []
+allowed_namespaces = []
+allowed_deployments = [] # namespace/name, required for live writes
+allow_read = true
+allow_logs = false
+allow_write = false

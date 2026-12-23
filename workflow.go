@@ -25,6 +25,7 @@ type workflow struct {
 	reports                            map[string]string
 	lessons                            []string
 	blocks                             int
+	observations                       []string
 }
 
 var verdicts = map[string]string{
@@ -142,6 +143,9 @@ func (w *workflow) prompt(role string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	w.values["KUBERNETES"] = w.cfg.Kubernetes.instructions(w.t.Repo, role)
+	observations, _ := json.Marshal(w.observations)
+	w.values["OBSERVATIONS"] = string(observations)
 	data, _ := json.Marshal(w.reports)
 	w.values["ROLE"], w.values["VERDICT"], w.values["REPORTS"] = body, verdicts[role], string(data)
 	return "Stage: " + role + "\n" + renderPrompt(string(template), w.values), nil

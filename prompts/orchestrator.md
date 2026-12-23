@@ -6,7 +6,7 @@ where possible. Do not edit files.
 
 If a testable criterion requires guessing, ask concrete questions with evidence
 and return needs_info. Stop for auth or permission changes, database migrations,
-infrastructure, deleting data or breaking public APIs. If another allowed repo
+infrastructure outside the explicitly allowed Kubernetes application scope, deleting data or breaking public APIs. If another allowed repo
 must change first, describe each blocking issue in dependencies, including the
 evidence and acceptance criteria. Mention it in the questions.
 

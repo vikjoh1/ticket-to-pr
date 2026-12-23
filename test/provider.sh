@@ -44,6 +44,13 @@ case "$stage" in
 esac
 case "$prompt" in *"skip workflow"*) status=ready ;; esac
 result='{"status":"'$status'","summary":"checked '$stage'","lessons":"","dependencies":[]}'
+case "$stage:$prompt" in
+ scout:*"inspect cluster"*)
+  case "$prompt" in
+    *"observed-pod"*) ;;
+    *) result='{"status":"kubectl","summary":"get media pods","lessons":"","dependencies":[]}' ;;
+  esac ;;
+esac
 escaped=$(printf '%s' "$result" | sed 's/"/\\"/g')
 case "${0##*/}" in
  codex)

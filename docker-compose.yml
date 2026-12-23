@@ -4,6 +4,13 @@ services:
     build: .
     restart: unless-stopped
     user: ${BOARD_USER}
+    # Initialize the private profile as BOARD_USER after the login volume is mounted.
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p -m 700 "$$CODEX_HOME"
+        exec /app/agentctl board
     # host network: the board binds 127.0.0.1 on purpose, so it stays localhost-only
     network_mode: host
     # sees the host's agent processes, to tell live runs from dead ones

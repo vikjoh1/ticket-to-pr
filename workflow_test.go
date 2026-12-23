@@ -147,6 +147,15 @@ esac
 	if got := git(remote, "show", "feat/1-backup:backup"); got != "revision" {
 		t.Fatal(got)
 	}
+	cfg.Kubernetes = testKube(t, root)
+	write("kubectl", `#!/bin/sh
+case "$*" in
+ *"--namespace media "*"get pods") echo observed-pod ;;
+ *) exit 5 ;;
+esac
+`)
+	check("inspect cluster", "pr_ready", "scout "+happy)
+	cfg.Kubernetes.Enabled = false
 	check("question please", "needs_info", plan)
 	check("skip workflow", "failed", "scout")
 	check("retry test", "pr_ready", plan+" builder tester builder tester reviewer")
@@ -162,8 +171,8 @@ esac
 	if strings.Count(string(gh), "ticket-to-pr plan:") != 1 || !strings.Contains(string(gh), "## Reviewer verdict") || strings.Count(string(gh), "pr create") != 1 || !strings.Contains(string(gh), "pr comment "+url) || !strings.Contains(string(gh), "issue comment 1 -R me/homelab --body 🤖 ticket-to-pr needs more info") {
 		t.Fatal(string(gh))
 	}
-	if runs, err := replayRuns(root, c); err != nil || len(runs) != 10 {
-		t.Fatalf("expected ten separate run logs: %v %v", runs, err)
+	if runs, err := replayRuns(root, c); err != nil || len(runs) != 11 {
+		t.Fatalf("expected eleven separate run logs: %v %v", runs, err)
 	}
 	if provider != agentCodex {
 		return

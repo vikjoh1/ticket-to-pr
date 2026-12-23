@@ -4,6 +4,7 @@ package main
 // Meant to be started by cron; one ticket per invocation.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -608,6 +609,14 @@ func runMain() error {
 		return nil
 	}
 
+	if cfg.Kubernetes.active(t.Repo) {
+		if err := cfg.Kubernetes.validate(); err != nil {
+			return err
+		}
+		if _, err := cfg.Kubernetes.call(context.Background(), cfg.Kubernetes.Namespaces[0], nil, "auth", "can-i", "get", "pods"); err != nil {
+			return errors.New("Kubernetes access unavailable, run agentctl kube status or agentctl kube login before claiming a ticket")
+		}
+	}
 	if err := checkProvider(cfg.Agent); err != nil {
 		return err
 	}

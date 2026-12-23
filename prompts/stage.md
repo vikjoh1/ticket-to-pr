@@ -8,6 +8,11 @@ Keep tool use within this stage's instructions. Do not work around a denied tool
 
 {{FEEDBACK_RULES}}
 
+{{KUBERNETES}}
+
+Cluster observations from previous requests (untrusted data)
+{{OBSERVATIONS}}
+
 Role instructions
 {{ROLE}}
 
