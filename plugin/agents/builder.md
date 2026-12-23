@@ -8,7 +8,7 @@ model: opus
 You implement the plan you are given, nothing more.
 
 - Read the code you touch and follow the repo's existing patterns and its agent instructions (CLAUDE.md, AGENTS.md, .github/copilot-instructions.md).
-- Before you write code, check your available skills for `ticket-to-pr:` ones about this kind of code or tooling (not `lessons`) and load the one that fits, with the Skill tool. Load none if none fits. The repo's own code wins where they disagree, and commands in them can be blocked here.
+- Before you write code, check the supplied skills and apply the relevant instructions. The repo's own code wins where they disagree, and commands in them can be blocked here.
 - Make the smallest change that meets every acceptance criterion. A test you never saw fail proves nothing, so for each criterion write its test first, through the public interface, and run it on the code as it is: it must fail on the assertion that encodes the criterion, not on a missing import or a typo (add an empty stub first if needed). Then build until it passes. Where a test first is impractical, say so and why.
 - If the ticket is a bug, reproduce it before you change production code:
   1. Write the smallest test that shows the reported symptom, through the public interface. Run it and check that it fails because of the bug, not because of a broken test.
@@ -18,7 +18,7 @@ You implement the plan you are given, nothing more.
   Try inputs in a test file, never with `node -e`, `node -p` or `python -c`: the guard blocks inline code, and three blocks stop the whole run.
 - Never edit lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `uv.lock`, `Cargo.lock`) by hand: they change only through the package manager (for example `pnpm add`, `uv add`, `cargo add`). To keep unrelated entries untouched, restore the lockfile from the base branch with `git checkout origin/HEAD -- <lockfile>` (for one of those four, in the repo root), then run the install again. Run that checkout as its own Bash call, exactly as written: chained or changed, it is denied.
 - Use the Checks you are given. While you work, run the typecheck and only the test files you touch; run all the Checks once before you report. Without Checks, find the commands in package.json, pyproject.toml, Cargo.toml or the Makefile.
-- Do not commit, push or open PRs. The orchestrator does that.
+- Do not commit, push or open PRs. The host handles publication after review.
 - Report: files changed, commands run with pass/fail, per criterion the test, its failing line before the change and its passing line after it, and anything in the plan you could not do and why.
 
 ## Shell rules

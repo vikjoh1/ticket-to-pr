@@ -130,14 +130,17 @@ func setupMain() error {
 	_, statErr := os.Stat(filepath.Join(appRoot, "config.local.toml"))
 	configured := statErr == nil
 	step("1/7 Agent")
-	fmt.Println("  The coding agent that turns tickets into PRs: Claude Code (claude) or GitHub Copilot CLI (copilot).")
-	agent := ask("Agent (claude or copilot)", cfg.Agent, agentClaude+"|"+agentCopilot)
+	fmt.Println("  The coding agent that turns tickets into PRs: Claude Code, GitHub Copilot CLI or OpenAI Codex.")
+	agent := ask("Agent (claude, copilot or codex)", cfg.Agent, agentClaude+"|"+agentCopilot+"|"+agentCodex)
 
 	step("2/7 Tools")
 	for _, t := range []string{"git", "gh", "go", agent, "docker", "stty"} {
 		if _, err := exec.LookPath(t); err != nil {
 			return fmt.Errorf("%s is not installed", t)
 		}
+	}
+	if err := checkProvider(agent); err != nil {
+		return err
 	}
 	if _, err := run("docker", "compose", "version"); err != nil {
 		return errors.New("docker compose (v2) is not available")
@@ -165,6 +168,11 @@ func setupMain() error {
 	}
 	if agent == agentCopilot && !copilotLoggedIn(home) {
 		return errors.New("copilot is not logged in: run copilot login")
+	}
+	if agent == agentCodex {
+		if err := exec.Command("codex", "login", "status").Run(); err != nil {
+			return errors.New("codex is not logged in: run codex login")
+		}
 	}
 	ok(agent + " is logged in")
 	for _, k := range []string{"name", "email"} {
@@ -196,11 +204,14 @@ func setupMain() error {
 	settings["project_number"], _ = strconv.Atoi(ask("Project board number (from its URL: .../projects/<number>)", number, `[1-9]\d*`))
 	settings["allowed_repos"] = splitList(ask("Repos the bot may work in (owner/name), comma separated",
 		strings.Join(cfg.AllowedRepos, ", "), `[\w-]+/[\w.-]+(\s*,\s*[\w-]+/[\w.-]+)*`))
-	model := map[string]string{agentClaude: "opus", agentCopilot: "claude-opus-5.5"}[agent]
+	model := map[string]string{agentCodex: "default", agentClaude: "opus", agentCopilot: "claude-opus-5.5"}[agent]
 	if configured && cfg.Agent == agent && cfg.OrchestratorModel != "" {
 		model = cfg.OrchestratorModel
 	}
-	if agent == agentCopilot {
+	if agent == agentCodex {
+		settings["orchestrator_model"] = ask("Codex model (default or a model ID)", model, `[\w.-]+`)
+		settings["codex_timeout_minutes"], _ = strconv.Atoi(ask("Codex timeout per run in minutes (no spending cap)", fmt.Sprint(cfg.CodexTimeoutMinutes), `[1-9]\d{0,3}`))
+	} else if agent == agentCopilot {
 		settings["orchestrator_model"] = ask("Orchestrator model (a Copilot model id, or auto)", model, `[\w.-]+`)
 		credits := "1000"
 		if configured && cfg.MaxAICredits > 0 {
@@ -235,7 +246,7 @@ func setupMain() error {
 				warn("that doesn't look like a token, try again")
 				token = askSecret("CLAUDE_CODE_OAUTH_TOKEN")
 			}
-		} else {
+		} else if agent == agentCopilot {
 			fmt.Println("  The board's Explain page asks Copilot about PRs, signed in with your gh token: no token to paste.")
 		}
 		body := fmt.Sprintf("# Written by agentctl setup (git-ignored). GH_TOKEN is not stored here: pass it on docker compose up.\n"+
@@ -286,6 +297,9 @@ func setupMain() error {
 	}
 
 	step("Done")
+	if agent == agentCodex {
+		fmt.Println("  For Explain, sign in once after starting the board: docker compose exec board codex login --device-auth")
+	}
 	fmt.Println("  Label a ticket 'bot' on the project board, then run: agentctl run")
 	fmt.Println("  See all tickets: agentctl    Stop a run: agentctl stop <ticket>")
 	return nil

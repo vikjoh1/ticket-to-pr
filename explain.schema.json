@@ -1,11 +1,13 @@
 {
   "type": "object",
+  "additionalProperties": false,
   "properties": {
     "summary": { "type": "string" },
     "changes": {
       "type": "array",
       "items": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "title": { "type": "string" },
           "before": { "type": "string" },

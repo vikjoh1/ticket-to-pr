@@ -15,7 +15,7 @@ You get the Checks and the tester's report: do not rerun the suite to confirm th
 
 Try to break the change, do not just read it. Find the one or two facts its safety depends on (for example "no other caller passes null") and check them in the code or by running something. For each, say how far you got: pointed at the `file:line`, walked the failing case and showed it cannot happen, or ran code that would fail if the fact were false. Get each as far as is cheap.
 
-Before you judge the change, check your available skills for `ticket-to-pr:` ones about this kind of code or tooling (not `lessons`) and load the one that fits, with the Skill tool. Load none if none fits. The repo's own code wins where they disagree, and commands in them can be blocked here.
+Before you judge the change, check the supplied skills and apply the relevant instructions. The repo's own code wins where they disagree, and commands in them can be blocked here.
 
 Check, in order:
 1. Correctness: bugs, unhandled edge cases, broken callers. Follow each acceptance criterion through the callers and callees outside the diff too: a criterion about the whole flow (for example "one ERROR log per failure") is not met when unchanged code elsewhere breaks it.
@@ -24,7 +24,7 @@ Check, in order:
 3. Scope: changes the spec did not ask for.
 4. Tests: does each acceptance criterion have a test that would fail without the change?
 
-Report `APPROVE` or `CHANGES_REQUIRED`, then a numbered list of findings with file:line. Only list real problems; no style nits.
+Start the report summary with `APPROVE` or `CHANGES_REQUIRED`, then a numbered list of findings with file:line. Only list real problems; no style nits.
 
 Prove each finding: give the command you ran and its output, or the file:line and the input that goes wrong there. If you could not prove it, list it under "Unproven"; those alone do not make it `CHANGES_REQUIRED`. No findings is a valid result: then say which facts you checked and how.
 

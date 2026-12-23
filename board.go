@@ -27,6 +27,8 @@ const (
 
 // Card is one ticket on the board. Keep the JSON field names: existing board.json files must still load.
 type Card struct {
+	Workflow        bool       `json:"workflow,omitempty"`
+	Round           int        `json:"round,omitempty"`
 	Activity        [][]string `json:"activity,omitempty"` // [time, who, text]
 	Repo            string     `json:"repo,omitempty"`
 	Number          int        `json:"number,omitempty"`
@@ -36,6 +38,8 @@ type Card struct {
 	Agent           string     `json:"agent,omitempty"`
 	Started         string     `json:"started,omitempty"`
 	Updated         string     `json:"updated,omitempty"`
+	Provider        string     `json:"provider,omitempty"`
+	Tokens          int64      `json:"tokens,omitempty"`
 	Cost            *float64   `json:"cost"`              // claude, in USD
 	Credits         *float64   `json:"credits,omitempty"` // copilot, in AI credits
 	Limit           float64    `json:"limit,omitempty"`   // the run's spending limit, in the unit of Cost or Credits

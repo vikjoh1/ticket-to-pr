@@ -23,16 +23,13 @@ const home = `(?:~|\$HOME|\$\{HOME\}|/home/[^/\s]+|/Users/[^/\s]+|/root)`
 var (
 	// Credentials and personal config. Matched in file paths and anywhere in a shell command.
 	// Ignores case: ~/.SSH is ~/.ssh on macOS.
-	secretPaths = regexp.MustCompile(`(?i)` + home + `/\.(?:ssh|aws|azure|kube|docker|gnupg|npmrc|pypirc|cargo/credentials|netrc|git-credentials|config/gh|claude|(?:ba|z)sh_history)` +
+	secretPaths = regexp.MustCompile(`(?i)` + home + `/\.(?:ssh|aws|azure|kube|docker|gnupg|npmrc|pypirc|cargo/credentials|netrc|git-credentials|config/gh|claude|codex|(?:ba|z)sh_history)` +
 		`|/proc/[^/\s]+/environ|config\.local\.toml|\bid_(?:rsa|ed25519|ecdsa)\b`)
 	// Secrets in content the agent writes into the repo.
 	secretText = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{30,}` +
-		`|\bAKIA[0-9A-Z]{16}\b|\bxox[abp]-[\w-]{20,}|\bAccountKey=[A-Za-z0-9+/=]{40,}|\bsk-ant-[\w-]{20,}`)
+		`|\bAKIA[0-9A-Z]{16}\b|\bxox[abp]-[\w-]{20,}|\bAccountKey=[A-Za-z0-9+/=]{40,}|\bsk-(?:ant-|proj-)?[\w-]{20,}`)
 	// A word in command position, not an argument.
 	cmdPos = "(?:^\\s*|[;&|(`\\n]\\s*|\\bxargs\\s+|\\bexec\\s+)"
-
-	gitPush   = regexp.MustCompile(`\bgit\s+push\b`)
-	allowPush = regexp.MustCompile(`^\s+-u\s+origin\s+HEAD\s*(?:$|[;&|\n])`) // the rest of the command after "git push"
 )
 
 type bashRule struct {
@@ -41,6 +38,7 @@ type bashRule struct {
 }
 
 var bashRules = []bashRule{
+	{regexp.MustCompile(`\bgit\s+(?:add|commit|push)\b|\bgh\s+(?:pr|issue)\s+(?:create|comment)\b`), "only agentctl may stage, commit, push or post to GitHub"},
 	{secretPaths, "touches credentials or personal config"},
 	{regexp.MustCompile(`\bgh\s+auth\b|\b(?:printenv|env)\b\s*(?:$|[|;&>])|\bset\s*(?:$|[|;&>])|\bexport\s+-p\b`),
 		"reads tokens or the environment"},
@@ -70,7 +68,7 @@ var bashRules = []bashRule{
 		"system or network command"},
 }
 
-const unsafeGit = "unsafe git: only `git push -u origin HEAD` may push, no hooks skipped, no config or remote changes"
+const unsafeGit = "unsafe git: no hooks skipped, no config or remote changes"
 
 // resolve is filepath.Abs plus symlinks resolved for the part of the path that exists, like Python's Path.resolve().
 func resolve(p string) string {
@@ -137,11 +135,7 @@ func violation(tool string, inp map[string]any, cwd string) string {
 				return quoted + r.why
 			}
 		}
-		for _, m := range gitPush.FindAllStringIndex(cmd, -1) {
-			if !allowPush.MatchString(cmd[m[1]:]) {
-				return quoted + unsafeGit
-			}
-		}
+
 	case "WebFetch":
 		if secretText.MatchString(str(inp, "url")) {
 			return "the URL contains what looks like a secret"

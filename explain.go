@@ -1,6 +1,6 @@
 package main
 
-// The board's "Explain" page: a PR's changed files on a map of the repo, and Claude's explanation of what changed.
+// The board's "Explain" page: a PR's changed files on a map of the repo, and the agent's explanation of what changed.
 
 import (
 	"context"
@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const explainMaxDiff = 150_000 // shortcut: bigger diffs are cut, and Claude reads the rest from the checkout; raise if PRs often hit it
+const explainMaxDiff = 150_000 // shortcut: bigger diffs are cut, and the agent reads the rest from the checkout; raise if PRs often hit it
 
 var shaRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -121,7 +121,9 @@ func generateExplanation(workDir, agent string, c *Card, pr PRInfo, diff, cache 
 		cmd := exec.CommandContext(ctx, "claude", "-p", "--model", "sonnet", "--tools", "Read,Grep,Glob",
 			"--allowedTools", "Read,Grep,Glob", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence",
 			"--max-budget-usd", "1", "--output-format", "json", "--json-schema", string(schema))
-		if agent == agentCopilot {
+		if agent == agentCodex {
+			cmd = codexCommand(ctx, "default", prompt, true, true)
+		} else if agent == agentCopilot {
 			prompt += resultInstruction(string(schema)) // no --json-schema: the reply ends with the JSON instead
 			cmd = exec.CommandContext(ctx, "copilot", "--available-tools", "view", "grep", "glob", "--allow-tool=read",
 				"--disable-builtin-mcps", "--no-custom-instructions", "--no-ask-user", "--no-auto-update",
@@ -140,7 +142,12 @@ func generateExplanation(workDir, agent string, c *Card, pr PRInfo, diff, cache 
 			Result  string          `json:"result"`
 			Out     json.RawMessage `json:"structured_output"`
 		}
-		if agent == agentCopilot {
+		if agent == agentCodex {
+			if !json.Valid(out) {
+				return fmt.Errorf("invalid Codex explanation")
+			}
+			res.Out = out
+		} else if agent == agentCopilot {
 			res.Result = copilotReply(out)
 			res.Out = lastJSONObject(res.Result)
 		} else if err := json.Unmarshal(out, &res); err != nil {

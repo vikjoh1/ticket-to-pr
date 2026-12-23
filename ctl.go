@@ -14,19 +14,31 @@ import (
 	"time"
 )
 
-// isAgent is true if pid is a live claude or copilot process. Guards against pid reuse after a crash left a stale pid.
+// isAgent is true if pid is a live coding agent process. Guards against pid reuse after a crash left a stale pid.
 func isAgent(pid *int) bool {
 	if pid == nil {
 		return false
 	}
 	cmdline, err := run("ps", "-ww", "-o", "args=", "-p", fmt.Sprint(*pid)) // not /proc: macOS has none
-	return err == nil && (strings.Contains(cmdline, agentClaude) || strings.Contains(cmdline, agentCopilot))
+	return err == nil && (strings.Contains(cmdline, agentClaude) || strings.Contains(cmdline, agentCopilot) || strings.Contains(cmdline, agentCodex))
+}
+
+// New workflows keep the controller PID for the whole run. Older cards store the CLI PID.
+func running(c *Card) bool {
+	if !c.Workflow {
+		return isAgent(c.PID)
+	}
+	if c.PID == nil || *c.PID < 2 {
+		return false
+	}
+	cmdline, err := run("ps", "-ww", "-o", "args=", "-p", fmt.Sprint(*c.PID))
+	return err == nil && (strings.TrimSpace(cmdline) == "agentctl run" || strings.HasSuffix(strings.TrimSpace(cmdline), "/agentctl run"))
 }
 
 // state is the card's status, or "dead" when it says working but its agent process is gone (killed, crashed).
 func state(c *Card) string {
 	switch {
-	case c.Status == "working" && !isAgent(c.PID):
+	case c.Status == "working" && !running(c):
 		return "dead"
 	case c.Status == "":
 		return "?"
@@ -123,6 +135,9 @@ func cmdStatus() error {
 	for _, k := range byUpdated(board) {
 		c := board[k]
 		cost := costText(c.Cost, c.Credits)
+		if c.Tokens > 0 {
+			cost = fmt.Sprintf("%d tokens", c.Tokens)
+		}
 		blocked := "-"
 		if n := len(guardBlocks(cfg.WorkDir, c)); n > 0 {
 			blocked = fmt.Sprint(n)
@@ -171,11 +186,15 @@ func showOne(cfg *Config, key string, c *Card, n int) {
 	}
 	field("url", c.URL)
 	field("branch", c.Branch)
+	field("provider", c.Provider)
 	field("agent", c.Agent)
 	field("started", c.Started)
 	field("updated", c.Updated)
 	if c.PID != nil {
 		field("pid", fmt.Sprint(*c.PID))
+	}
+	if c.Tokens > 0 {
+		field("tokens", fmt.Sprint(c.Tokens))
 	}
 	if c.Cost != nil || c.Credits != nil {
 		field("cost", costText(c.Cost, c.Credits))
@@ -221,10 +240,14 @@ func cmdStop(ticket string) error {
 		return err
 	}
 	c := board[k]
-	if !isAgent(c.PID) {
+	if !running(c) {
 		return fmt.Errorf("%s has no running agent process (status: %s)", k, state(c))
 	}
-	if err := syscall.Kill(*c.PID, syscall.SIGTERM); err != nil {
+	pid := *c.PID
+	if !c.Workflow && c.Provider == agentCodex && pid > 1 {
+		pid = -pid
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
 		return err
 	}
 	fmt.Printf("sent SIGTERM to the agent (pid %d) for %s; agentctl run will mark it failed and label it bot-failed\n", *c.PID, k)

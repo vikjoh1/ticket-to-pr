@@ -271,15 +271,15 @@
       <li>Branch <code>feat/N-title</code> (<code>fix/</code> for bug labels) linked to the issue; a re-run reuses it.</li>
       <li>Fresh git worktree of the repo on that branch.</li>
     </ul></div>
-  <div class="arrow">claude -p prompts/orchestrator.md</div>
+  <div class="arrow">Run the selected coding agent</div>
 
   <div class="guarded">
-    <div class="guard-tag">🛡 Guard checks every tool call: blocks secrets, writes outside the worktree, publishing, unsafe git, inline code · 3 blocks → run stopped</div>
+    <div class="guard-tag">Each role runs in a fresh session. Only agentctl publishes after tests pass and review approves.</div>
     <div class="node" style="--c: var(--scout)"><b>4 · scout</b>
       <p>Checks the ticket against the code, read-only: is it ready, which files, what could break, what is unclear.</p></div>
     <div class="arrow"></div>
     <div class="node" style="--c: var(--orchestrator)"><b>5 · Orchestrator: spec and plan</b>
-      <p>Checks the scout's findings and writes testable acceptance criteria. If the ticket is unclear, or touches auth, migrations, infrastructure or deletes data, it posts questions on the issue and stops (<em>needs info</em>). Otherwise it posts the plan there and starts building.</p></div>
+      <p>Checks the scout's findings and writes testable acceptance criteria. If the ticket is unclear, or touches auth, migrations, infrastructure or deletes data, it posts questions on the issue and stops (<em>needs info</em>). For new work, agentctl posts the plan before starting the builder.</p></div>
     <div class="arrow"></div>
     <div class="loop">
       <div class="node" style="--c: var(--builder)"><b>builder</b><p>changes code + tests</p></div><span class="to" aria-hidden="true">→</span>
@@ -289,7 +289,7 @@
     </div>
     <div class="arrow"></div>
     <div class="node" style="--c: var(--orchestrator)"><b>6 · Ship</b>
-      <p>Commit, <code>git push -u origin HEAD</code>, open the PR, write notes to <code>lessons/</code>. It never merges.</p></div>
+      <p>Commit, <code>git push</code>, open the PR, write notes to <code>lessons/</code>. It never merges.</p></div>
   </div>
   <div class="arrow">result → label on the issue</div>
 
@@ -306,7 +306,7 @@
     <div class="node"><b>Watching</b>
       <p>Every step lands in <code>board.json</code>: this board and <code>agentctl</code> read it. <code>agentctl stop N</code> ends a run.</p></div>
     <div class="node"><b>Limits</b>
-      <p>Budget per run (<code>max_budget_usd</code>), an allow list of commands (<code>settings.json</code>), no MCP servers, no merging.</p></div>
+      <p>Codex has a time limit. Claude has a dollar limit and Copilot has a credit limit. You merge the PR.</p></div>
   </div>
 </section>
 <section id="docs" role="tabpanel" aria-labelledby="tab-docs" hidden>
@@ -392,11 +392,11 @@ function budget(c) {
 function body(key, c) {
   const activity = c.activity || [];
   const working = c.status === "working";
-  const rounds = activity.filter(([, , text]) => text.startsWith("→ builder")).length;
+  const rounds = c.round || activity.filter(([, , text]) => text.startsWith("→ builder")).length;
   const older = activity.slice(0, -FEED_LINES);
   const pr = safeUrl(c.pr_url);
   return el("div", { className: "inner" },
-    el("div", { className: "top" }, el("span", {}, key.split("/").pop()), c.cost != null ? el("span", { className: "cost" }, `$${c.cost.toFixed(2)}`) : c.credits != null ? el("span", { className: "cost" }, `${Math.round(c.credits)} AIC`) : null),
+    el("div", { className: "top" }, el("span", {}, key.split("/").pop()), c.cost != null ? el("span", { className: "cost" }, `$${c.cost.toFixed(2)}`) : c.credits != null ? el("span", { className: "cost" }, `${Math.round(c.credits)} AIC`) : c.tokens ? el("span", { className: "cost" }, `${c.tokens.toLocaleString()} tokens`) : null),
     budget(c),
     REVIEW[c.review] ? el("div", { className: "row" }, el("span", { className: "review", style: `--rc: ${REVIEW[c.review][1]}` }, REVIEW[c.review][0])) : null,
     c.blocked?.length ? el("details", {},
@@ -405,7 +405,7 @@ function body(key, c) {
     safeUrl(c.url) ? el("a", { className: "title", href: c.url, target: "_blank", rel: "noopener" }, c.title || key)
                    : el("span", { className: "title" }, c.title || key),
     c.branch ? el("div", { className: "branch" }, `⎇ ${c.branch}`) : null,
-    !c.owner && (working || c.status === "pr_ready") ? pipeline(c) : null,  // owner: from GitHub, which has no feed, stage, diff or log
+    !c.owner && (c.workflow || c.provider !== "codex") && (working || c.status === "pr_ready") ? pipeline(c) : null,  // owner: from GitHub, which has no feed, stage, diff or log
     el("div", { className: "row" },
       c.owner ? el("span", { className: "owner" }, `👤 ${c.owner}`) : null,
       working && c.agent ? el("span", { className: "agent", style: `--agent: ${agentVar(c.agent)}` }, el("span", { className: "dot" }), c.agent) : null,
@@ -414,7 +414,7 @@ function body(key, c) {
     !working && c.summary ? el("div", { className: "summary" }, c.summary) : null,
     pr ? el("a", { className: "btn", href: pr, target: "_blank", rel: "noopener" }, placeOf(c) === "archived" ? "Open PR →" : "Review PR →") : null,
     !c.owner && pr && ["pr_ready", "failed"].includes(placeOf(c)) ? el("a", { className: "btn explain", href: `/explain?t=${encodeURIComponent(key)}`, target: "_blank", rel: "noopener" }, "Explain changes ✨") : null,
-    !c.owner && !working && c.credits == null ? el("a", { className: "btn replay", href: `/replay?t=${encodeURIComponent(key)}` }, "Replay ▶") : null,  // credits: Copilot logs can't be replayed
+    !c.owner && !working && (c.workflow || ((!c.provider || c.provider === "claude") && c.credits == null)) ? el("a", { className: "btn replay", href: `/replay?t=${encodeURIComponent(key)}` }, "Replay ▶") : null,
     c.owner ? null : feed(key, activity.slice(-FEED_LINES)),
     older.length ? el("details", { open: open.has(key), ontoggle: e => (e.target.open ? open.add(key) : open.delete(key)) },
       el("summary", {}, `${older.length} earlier lines`), feed(key, older)) : null);

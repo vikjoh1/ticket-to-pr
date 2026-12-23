@@ -6,14 +6,17 @@ services:
     user: ${BOARD_USER}
     # host network: the board binds 127.0.0.1 on purpose, so it stays localhost-only
     network_mode: host
-    # sees the host's claude processes, to tell live runs from dead ones
+    # sees the host's agent processes, to tell live runs from dead ones
     pid: host
     environment:
+      CODEX_HOME: /home/board/.codex/profile
       # gh checks PRs with it; copilot signs in with it too
       GH_TOKEN: ${GH_TOKEN}
       # the Explain page asks your agent (read-only tools) to explain a PR; claude signs in with this token
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
     volumes:
+      # Separate login for Codex Explain. Never mount the host Codex profile.
+      - codex-login:/home/board/.codex
       # writable: the Explain page caches explanations in explain/
       - ~/.ticket-to-pr:/home/board/.ticket-to-pr
       - /etc/localtime:/etc/localtime:ro # timestamps are stored without a zone: use the host's
@@ -27,3 +30,6 @@ services:
         read_only: true
         bind:
           create_host_path: false
+
+volumes:
+  codex-login:

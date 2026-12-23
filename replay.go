@@ -1,6 +1,6 @@
 package main
 
-// The board's Replay page: a finished Claude run, read back from its log in logs/. It only reads: no agent runs.
+// The board's Replay page: a finished run, read back from its log in logs/. It only reads: no agent runs.
 
 import (
 	"bufio"
@@ -39,7 +39,7 @@ type ReplayStep struct {
 }
 
 var (
-	replayRun   = regexp.MustCompile(`^\d{8}T\d{6}$`) // the timestamp in a log's file name
+	replayRun   = regexp.MustCompile(`^\d{8}T\d{6}(?:\.\d{9})?$`) // the timestamp in a log's file name
 	testerFail  = regexp.MustCompile(`\bFAIL\b`)
 	reviewerSay = regexp.MustCompile(`\bCHANGES_REQUIRED\b|\bAPPROVED?\b`)
 )
@@ -131,6 +131,7 @@ func lastChars(s string, n int) string {
 
 // replaySteps reads a Claude stream-json log. Lines that are not JSON, such as a last line cut off by a crash, are skipped.
 func replaySteps(log io.Reader) ([]*ReplayStep, error) {
+	var unified bool
 	var (
 		steps  []*ReplayStep
 		start  time.Time
@@ -152,14 +153,29 @@ func replaySteps(log io.Reader) ([]*ReplayStep, error) {
 		line, readErr := reader.ReadBytes('\n')
 		var e struct {
 			Event
-			Timestamp time.Time `json:"timestamp"`
-			Cwd       string    `json:"cwd"`
+			Step      ReplayStep `json:"step"`
+			Timestamp time.Time  `json:"timestamp"`
+			Cwd       string     `json:"cwd"`
 		}
 		if json.Unmarshal(line, &e) == nil {
-			if e.Type == "system" && cwd == "" {
+			if e.Type == "workflow" {
+				unified = true
+				if start.IsZero() {
+					start = e.Timestamp
+				}
+				step := e.Step
+				agents[""] = step.Who
+				step.T = e.Timestamp.Sub(start).Seconds()
+				step.Done = step.T
+				if step.Kind == "end" {
+					result = &Result{Status: step.Status, Summary: step.Text}
+				} else {
+					steps = append(steps, &step)
+				}
+			} else if e.Type == "system" && cwd == "" {
 				cwd = e.Cwd
 			}
-			if e.Type == "result" {
+			if !unified && e.Type == "result" {
 				result = e.StructuredOut
 				reply, _ = e.Result.(string)
 			}
@@ -239,7 +255,7 @@ func replaySteps(log io.Reader) ([]*ReplayStep, error) {
 		}
 	}
 	if len(steps) == 0 {
-		return nil, errors.New("nothing to replay in this log: only Claude runs can be replayed")
+		return nil, errors.New("no replay events in this log")
 	}
 	end := &ReplayStep{Who: "agentctl", Kind: "end", Status: "failed", Text: "The log ends here: the run was stopped or crashed before it gave a result."}
 	if result != nil {

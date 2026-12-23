@@ -2,7 +2,7 @@
 //
 //	agentctl                          all tickets, newest first
 //	agentctl show TICKET|all [-n 20]  one ticket (or every ticket): fields, last activity lines, guard blocks, log files
-//	agentctl stop TICKET              stops the claude run; agentctl run then marks the ticket bot-failed
+//	agentctl stop TICKET              stops the agent run; agentctl run then marks the ticket bot-failed
 //	agentctl run                      picks one ticket and turns it into a PR
 //	agentctl setup                    interactive first-time setup: settings, CLI link, board
 //	agentctl board                    live board on http://localhost:8766
@@ -38,17 +38,18 @@ var appRoot = func() string {
 }()
 
 type Config struct {
-	ProjectOwner      string   `toml:"project_owner"`
-	ProjectNumber     int      `toml:"project_number"`
-	TriggerLabel      string   `toml:"trigger_label"`
-	AllowedLabelers   []string `toml:"allowed_labelers"`
-	ReviewBots        []string `toml:"review_bots"`
-	AllowedRepos      []string `toml:"allowed_repos"`
-	OrchestratorModel string   `toml:"orchestrator_model"`
-	Agent             string   `toml:"agent"`          // "claude" (default) or "copilot"
-	MaxBudgetUSD      any      `toml:"max_budget_usd"` // claude: int or float in the file
-	MaxAICredits      int      `toml:"max_ai_credits"` // copilot
-	WorkDir           string   `toml:"work_dir"`
+	ProjectOwner        string   `toml:"project_owner"`
+	ProjectNumber       int      `toml:"project_number"`
+	TriggerLabel        string   `toml:"trigger_label"`
+	AllowedLabelers     []string `toml:"allowed_labelers"`
+	ReviewBots          []string `toml:"review_bots"`
+	AllowedRepos        []string `toml:"allowed_repos"`
+	OrchestratorModel   string   `toml:"orchestrator_model"`
+	Agent               string   `toml:"agent"` // "claude" (default), "copilot" or "codex"
+	CodexTimeoutMinutes int      `toml:"codex_timeout_minutes"`
+	MaxBudgetUSD        any      `toml:"max_budget_usd"` // claude: int or float in the file
+	MaxAICredits        int      `toml:"max_ai_credits"` // copilot
+	WorkDir             string   `toml:"work_dir"`
 }
 
 // loadConfig reads config.toml, then config.local.toml on top of it (only the keys it sets).

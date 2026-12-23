@@ -4,15 +4,10 @@ package main
 // Meant to be started by cron; one ticket per invocation.
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -108,12 +103,14 @@ type Event struct {
 	Type            string          `json:"type"`
 	ParentToolUseID string          `json:"parent_tool_use_id"`
 	Message         json.RawMessage `json:"message"` // user messages can carry a plain string, so decode only assistant ones
+	IsError         bool            `json:"is_error"`
 	StructuredOut   *Result         `json:"structured_output"`
 	Result          any             `json:"result"`
 	TotalCostUSD    *float64        `json:"total_cost_usd"`
 }
 
 type Result struct {
+	Lessons      string       `json:"lessons"`
 	Status       string       `json:"status"`
 	PRURL        string       `json:"pr_url"`
 	Summary      string       `json:"summary"`
@@ -539,8 +536,10 @@ func otherRepos(t Ticket, cfg *Config) string {
 // checkConfig is why agentctl run can't start with these settings, or nil.
 func checkConfig(cfg *Config) error {
 	switch {
-	case cfg.Agent != agentClaude && cfg.Agent != agentCopilot:
-		return fmt.Errorf("agent must be %q or %q, not %q: run agentctl setup", agentClaude, agentCopilot, cfg.Agent)
+	case cfg.Agent != agentClaude && cfg.Agent != agentCopilot && cfg.Agent != agentCodex:
+		return fmt.Errorf("agent must be claude, copilot or codex, got %q: run agentctl setup", cfg.Agent)
+	case cfg.Agent == agentCodex && (cfg.CodexTimeoutMinutes < 1 || cfg.CodexTimeoutMinutes > 9999):
+		return errors.New("codex_timeout_minutes must be between 1 and 9999")
 	case cfg.ProjectOwner == "" || cfg.ProjectNumber == 0 || len(cfg.AllowedRepos) == 0:
 		return errors.New("project_owner, project_number and allowed_repos must be set in config.local.toml: run agentctl setup")
 	case len(cfg.AllowedLabelers) == 0 || cfg.OrchestratorModel == "":
@@ -609,6 +608,9 @@ func runMain() error {
 		return nil
 	}
 
+	if err := checkProvider(cfg.Agent); err != nil {
+		return err
+	}
 	for _, label := range stateLabels {
 		run("gh", "label", "create", label, "-R", t.Repo) // fails harmlessly if it exists
 	}
@@ -640,7 +642,6 @@ func runMain() error {
 }
 
 func workOn(t Ticket, cfg *Config, board, key string, review *ReviewWork) error {
-	name := repoName(t.Repo)
 	ticket, err := run("gh", "issue", "view", fmt.Sprint(t.Number), "-R", t.Repo, "--json", "number,title,body,url,labels,comments")
 	if err != nil {
 		return err
@@ -651,14 +652,16 @@ func workOn(t Ticket, cfg *Config, board, key string, review *ReviewWork) error 
 	}
 	started := now()
 	limit := float64(cfg.MaxAICredits)
-	if cfg.Agent != agentCopilot {
+	if cfg.Agent == agentCodex {
+		limit = 0
+	} else if cfg.Agent != agentCopilot {
 		limit, _ = strconv.ParseFloat(fmt.Sprint(cfg.MaxBudgetUSD), 64) // int or float in the TOML
 	}
 	upd := func(set func(*Card), activity ...string) error { return boardUpdate(board, key, set, activity...) }
 	if err := upd(func(c *Card) {
 		*c = Card{
 			Repo: t.Repo, Number: t.Number, Title: issue.Title, URL: issue.URL, Status: "working", Agent: "agentctl",
-			Started: started, Branch: c.Branch, FeedbackHandled: c.FeedbackHandled, Limit: limit,
+			Provider: cfg.Agent, Started: started, Branch: c.Branch, FeedbackHandled: c.FeedbackHandled, Limit: limit,
 		} // a new run starts a fresh card and feed
 	}, "agentctl", "creating branch and worktree"); err != nil {
 		return err
@@ -673,162 +676,23 @@ func workOn(t Ticket, cfg *Config, board, key string, review *ReviewWork) error 
 	}
 	upd(func(c *Card) { c.Branch = branch })
 
-	tmpl, err := os.ReadFile(filepath.Join(appRoot, "prompts", "orchestrator.md"))
-	if err != nil {
-		return err
-	}
-	template := string(tmpl)
-	values := map[string]string{
-		"REPO": t.Repo, "NUMBER": fmt.Sprint(t.Number), "BRANCH": branch, "TICKET_JSON": ticket,
-		"LESSONS_FILE": filepath.Join(appRoot, "lessons", fmt.Sprintf("%s-%s-%d.md", time.Now().Format("2006-01-02"), name, t.Number)),
-		"OTHER_REPOS":  otherRepos(t, cfg),
-	}
-	if review != nil {
-		upd(func(c *Card) { c.PRURL = review.PRURL }, "agentctl", fmt.Sprintf("addressing %d PR comment(s)", len(review.Feedback)))
-		fb, err := os.ReadFile(filepath.Join(appRoot, "prompts", "pr-feedback.md"))
-		if err != nil {
-			return err
-		}
-		template += "\n" + string(fb)
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		enc.SetIndent("", " ")
-		enc.Encode(review.Feedback)
-		values["PR_URL"], values["PR_FEEDBACK_JSON"] = review.PRURL, strings.TrimSpace(buf.String())
-	}
-	prompt := renderPrompt(template, values)
-
-	schema, err := os.ReadFile(filepath.Join(appRoot, "result.schema.json"))
-	if err != nil {
-		return err
-	}
-	outPath := filepath.Join(cfg.WorkDir, "logs", fmt.Sprintf("%s-%d-%s.jsonl", name, t.Number, time.Now().Format("20060102T150405")))
-	logf("running in %s, log: %s", wt, outPath)
-	logFile, err := os.Create(outPath)
-	if err != nil {
-		return err
-	}
-	defer logFile.Close()
-	errFile, err := os.Create(strings.TrimSuffix(outPath, ".jsonl") + ".stderr")
-	if err != nil {
-		return err
-	}
-	defer errFile.Close()
-
-	// One JSON event per line feeds the live board.
-	cmd, err := agentCommand(cfg, prompt, string(schema))
-	if err != nil {
-		return err
-	}
-	cmd.Dir = wt
-	cmd.Env = append(os.Environ(), "AGENTCTL_DIR="+appRoot) // the guard hook finds this binary with it
-	cmd.Stderr = errFile
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	// Ctrl-C or a kill of agentctl stops the agent too, and the run then ends as failed below.
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigs)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go func() {
-		for s := range sigs {
-			cmd.Process.Signal(s)
-		}
-	}()
-	pid := cmd.Process.Pid
-	upd(func(c *Card) { c.PID, c.Log = &pid, outPath }) // agentctl uses pid to stop the run
-
-	var out runOutput
-	agents := map[string]string{}
-	var blocks []Block
-	runCard := &Card{Repo: t.Repo, Number: t.Number, Started: started}
-	reader := bufio.NewReader(stdout)
-	for {
-		line, readErr := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			logFile.Write(line)
-			credits := out.credits
-			if lines, ok := out.event(cfg.Agent, line, agents); ok {
-				for _, l := range lines {
-					upd(func(c *Card) { c.Agent = l[0] }, l[0], l[1])
-				}
-				if out.credits != credits { // copilot reports spend as it goes: feed the board's budget meter
-					upd(func(c *Card) { c.Credits = out.credits })
-				}
-				// A blocked call comes back to the agent as a tool result event, so this runs right after each block.
-				all := guardBlocks(cfg.WorkDir, runCard)
-				fresh := all[min(len(blocks), len(all)):]
-				for _, b := range fresh {
-					upd(nil, "guard", cut(fmt.Sprintf("blocked %s: %s", b.Tool, b.Reason), 200))
-				}
-				if len(blocks) < maxGuardBlocks && maxGuardBlocks <= len(blocks)+len(fresh) {
-					upd(nil, "guard", fmt.Sprintf("%d blocks: stopping the run", maxGuardBlocks))
-					cmd.Process.Signal(syscall.SIGTERM)
-				}
-				blocks = append(blocks, fresh...)
-			}
-		}
-		if readErr == io.EOF {
-			break
-		} else if readErr != nil {
-			return readErr
-		}
-	}
-	waitErr := cmd.Wait()
-	stopSignal := ""
-	var exitErr *exec.ExitError
-	if errors.As(waitErr, &exitErr) {
-		ws := exitErr.Sys().(syscall.WaitStatus)
-		switch {
-		case ws.Signaled():
-			stopSignal = ws.Signal().String()
-		case ws.ExitStatus() > 128: // the agent handles SIGTERM itself and exits 128+signal
-			stopSignal = syscall.Signal(ws.ExitStatus() - 128).String()
-		}
-		logf("%s exited %d %s", cfg.Agent, ws.ExitStatus(), stopSignal)
-	} else if waitErr != nil {
-		return waitErr
-	}
-
-	result := Result{Status: "failed"}
-	if out.result != nil {
-		result = *out.result
-		if result.Status == "" {
-			result.Status = "failed"
-		}
-	}
-	if result.Summary == "" {
-		result.Summary = out.text
-	}
-	if result.Summary == "" {
-		result.Summary = "no output, see " + outPath
-	}
-	if stopSignal != "" {
-		result.Summary = fmt.Sprintf("stopped: %s ended by %s (agentctl stop?)", cfg.Agent, stopSignal)
-	}
-	// GitHub unlinks the branch once a PR exists, so only bot-pr-ready finds a failed feedback run's branch and comments again.
+	wf := workflow{cfg: cfg, t: t, wt: wt, branch: branch, title: issue.Title, ticket: ticket, review: review, started: started, update: upd}
+	result := wf.run()
+	out := wf.total
 	retryLabel := cfg.TriggerLabel
 	if review != nil {
 		retryLabel = "bot-pr-ready"
-	}
-	if len(blocks) >= maxGuardBlocks {
-		var list []string
-		for _, b := range blocks {
-			list = append(list, fmt.Sprintf("- %s %s: %s", b.At[min(11, len(b.At)):], b.Tool, b.Reason))
+		if result.PRURL == "" {
+			result.PRURL = review.PRURL
 		}
-		result = Result{Status: "failed", Summary: fmt.Sprintf("Stopped: the safety guard blocked %d tool calls in this run, "+
-			"so it was ended before finishing. Check whether the ticket asks for something unsafe or the agent went off track, "+
-			"then fix the ticket (or the guard, if a block was wrong) and add `%s` again.\n\nBlocked calls:\n%s",
-			len(blocks), retryLabel, strings.Join(list, "\n"))}
 	}
 	cost := costText(out.costUSD, out.credits)
+	if out.codex.tokens > 0 {
+		cost = fmt.Sprintf("%d tokens", out.codex.tokens)
+	}
 	issueURL := fmt.Sprintf("https://github.com/%s/issues/%d", t.Repo, t.Number)
 	upd(func(c *Card) {
+		c.Tokens = out.codex.tokens
 		c.Status, c.Agent, c.PID, c.Cost, c.Credits, c.PRURL, c.Summary = result.Status, "", nil, out.costUSD, out.credits, result.PRURL, result.Summary
 	}, "agentctl", "finished: "+result.Status)
 

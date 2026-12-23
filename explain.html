@@ -113,7 +113,7 @@ function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs))
     k === "style" ? e.setAttribute("style", v) : k === "dataset" ? Object.assign(e.dataset, v) : (e[k] = v);
-  e.append(...children.filter(c => c != null && c !== false));  // always text nodes: PR, diff and Claude text are untrusted
+  e.append(...children.filter(c => c != null && c !== false));  // always text nodes: PR, diff and agent text are untrusted
   return e;
 }
 
@@ -249,9 +249,9 @@ async function poll(sha, started) {
   if (r.state === "ready") { setState("ready", "explained"); return renderExplanation(r.explanation); }
   if (r.state === "failed") {
     setState("failed", "explanation failed");
-    return document.getElementById("explanation").replaceChildren(el("p", { className: "muted" }, `Claude could not explain this PR: ${r.error}. Reload the page to retry.`));
+    return document.getElementById("explanation").replaceChildren(el("p", { className: "muted" }, `The agent could not explain this PR: ${r.error}. Reload the page to retry.`));
   }
-  setState("generating", `Claude is reading the PR · ${Math.round((Date.now() - started) / 1000)}s`, true);
+  setState("generating", `The agent is reading the PR · ${Math.round((Date.now() - started) / 1000)}s`, true);
   setTimeout(() => poll(sha, started), 3000);
 }
 
@@ -270,7 +270,7 @@ async function load() {
   changed = new Map(data.pr.files.map(f => [f.path, { additions: f.additions, deletions: f.deletions, status: diffs.get(f.path)?.status || "modified" }]));
   tree = buildTree([...new Set([...data.tree, ...changed.keys()])]);  // deleted files are not in the head tree
   renderMap();
-  document.getElementById("explanation").replaceChildren(el("p", { className: "muted" }, "The map is ready; click a file to see its diff. Claude is writing the explanation (about a minute the first time, then cached until the PR changes)."));
+  document.getElementById("explanation").replaceChildren(el("p", { className: "muted" }, "The map is ready; click a file to see its diff. The agent is writing the explanation (about a minute the first time, then cached until the PR changes)."));
   poll(data.pr.headRefOid, Date.now());
 }
 load().catch(e => { document.getElementById("title").textContent = "Error"; setState("failed", String(e)); });

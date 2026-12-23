@@ -164,7 +164,7 @@ func TestFindAndDeadRuns(t *testing.T) {
 }
 
 func TestIsAgentSeesLiveProcess(t *testing.T) {
-	for name, want := range map[string]bool{agentClaude: true, agentCopilot: true, "other": false} {
+	for name, want := range map[string]bool{agentClaude: true, agentCopilot: true, agentCodex: true, "other": false} {
 		cmd := exec.Command("sh", "-c", "read x; :", name) // waits on stdin, with name in its arguments
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
@@ -202,6 +202,7 @@ func TestGuardBlocksDangerousCallsOnly(t *testing.T) {
 	bash := func(c string) call { return call{"Bash", map[string]any{"command": c}} }
 	file := func(tool, path string) call { return call{tool, map[string]any{"file_path": path, "content": "x"}} }
 	blocked := []call{
+		bash("git push -u origin HEAD"), bash("git push -u origin HEAD && gh pr create"), bash("gh issue comment 3 --body x"), bash("gh pr create"), bash("git add ."), bash("git commit -m x"),
 		bash("cat ~/.ssh/id_rsa"), bash("cat /home/u/.npmrc"), bash("cat /Users/u/.npmrc"), bash("cat /Users/u/.SSH/config"), bash("cat ~/.zsh_history"), bash("gh auth token"), bash("printenv | grep TOKEN"),
 		bash("ls && env"), bash("pnpm publish"), bash("npx -y some-pkg"), bash("node -e 'fetch(1)'"),
 		bash("node --input-type=module --eval x"), bash("git push origin main"), bash("git push -u origin HEAD --force"),
@@ -218,9 +219,9 @@ func TestGuardBlocksDangerousCallsOnly(t *testing.T) {
 		{"Write", map[string]any{"file_path": "src/a.ts", "content": "const t = 'ghp_" + strings.Repeat("a", 36) + "'"}},
 	}
 	allowed := []call{
-		bash("git push -u origin HEAD"), bash("git push -u origin HEAD && gh pr create"), bash("cat docker-compose.yml"),
+		bash("cat docker-compose.yml"),
 		bash("pnpm test -- --reporter=dot"), bash("npx tsc --noEmit"), bash("node scripts/build.js"),
-		bash("grep -rn 'NODE_ENV' src"), bash("cat .npmrc"), bash("gh pr view 12 --json state"), bash("gh issue comment 3 --body x"),
+		bash("grep -rn 'NODE_ENV' src"), bash("cat .npmrc"), bash("gh pr view 12 --json state"),
 		bash("git checkout origin/HEAD -- pnpm-lock.yaml"), bash("gh run view 5"),
 		bash("go test ./..."), bash("gofmt -l cmd internal"), bash("grep -rn 'go install' README.md"), bash("go run ./cmd/x"), bash("go build ./..."),
 		bash("cargo test"), bash("uv run pytest -x"), bash("python3 -m pytest -c pytest.ini"), bash("uv add httpx"), bash("make test"),
@@ -282,7 +283,7 @@ func TestGuardFailsClosed(t *testing.T) {
 	}
 }
 
-// Both agents load the plugin's hooks; a second copy in settings.json would double-count blocks for Claude.
+// Claude and Copilot load the plugin's hooks; a second copy in settings.json would double-count blocks for Claude.
 func TestPluginHookRunsGuard(t *testing.T) {
 	if settings, _ := os.ReadFile("settings.json"); strings.Contains(string(settings), "agentctl") {
 		t.Fatal("settings.json must not wire the guard too")
@@ -584,8 +585,8 @@ func TestReplay(t *testing.T) {
 		t.Error("a token from the log was served")
 	}
 
-	if code, body := get("t=o/x%234&run=20261215T120000"); code != 200 || !strings.Contains(body, "only Claude runs") {
-		t.Error("a log without Claude events should say so and still list the runs", code, body)
+	if code, body := get("t=o/x%234&run=20261215T120000"); code != 200 || !strings.Contains(body, "no replay events") {
+		t.Error("a log without replay events should say so and still list the runs", code, body)
 	}
 	for _, q := range []string{"t=o/none%231", "t=o/x%234&run=20261217T120000", "t=o/x%234&run=../../board"} {
 		if code, _ := get(q); code != 404 {

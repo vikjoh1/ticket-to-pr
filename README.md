@@ -1,6 +1,6 @@
 # ticket-to-pr
 
-Turn issues from your personal GitHub project into pull requests with Claude Code or GitHub Copilot CLI. Add the `bot` label to pick what to work on. You review and merge each PR.
+Turn issues from your personal GitHub project into pull requests with Codex, Claude Code or GitHub Copilot CLI. Add the `bot` label to pick what to work on. You review and merge each PR.
 
 ## Installation and setup
 
@@ -9,6 +9,7 @@ Install these first:
 - [Go](https://go.dev/dl/) 1.25 or newer, to build `agentctl`
 - [GitHub CLI](https://cli.github.com/) (`gh`), logged in (`gh auth login`) with the `repo` and `project` scopes (`gh auth refresh -s project`)
 - One coding agent, logged in:
+  - [Codex CLI](https://developers.openai.com/codex/noninteractive/) (`npm install -g @openai/codex`, then `codex login`),
   - [Claude Code](https://docs.claude.com/en/docs/claude-code) (`claude`), with your Claude subscription, or
   - [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli) (`copilot`, `npm install -g @github/copilot`, then `copilot login`), with your Copilot plan
 - Docker with Compose v2, for the board
@@ -27,18 +28,32 @@ go build -o agentctl .
 Setup links `agentctl` into `~/.local/bin`, which lets you run `agentctl` from anywhere. `~/.local/bin` must be on your `PATH`: if `agentctl` says "command not found", add it in your shell profile.
 
 `agentctl setup` is an interactive wizard. It:
-1. asks which agent you use: `claude` or `copilot`;
+1. asks which agent you use: `claude`, `copilot` or `codex`;
 2. checks the tools and logins above, and offers to fix what it can (the gh `project` scope, your git identity);
 3. asks for your settings and writes them to `config.local.toml` (git-ignored):
    - **project board**: its owner and number, and the repos the bot may work in.
    - Set **allowed labelers** to your GitHub username so only issues you label `bot` are eligible.
-   - **orchestrator model**: for Claude `opus` (default), `sonnet` or a full model id; for Copilot a Copilot model id (default `claude-opus-5.5`) or `auto`.
-   - **spending limit per run**: for Claude in USD (default 10); for Copilot in AI credits (default 1000, at least 30).
-4. for Claude, asks for a token for the board's Explain page (run `claude setup-token` in another terminal and paste it) and writes it to `.env` (git-ignored, readable only by you). Copilot signs in with your gh token instead;
+   - **orchestrator model**: for Codex use `default` or a model ID, for Claude `opus` (default), `sonnet` or a full model id; for Copilot a Copilot model id (default `claude-opus-5.5`) or `auto`.
+   - **run limits**: for Codex a timeout in minutes (default 45), for Claude in USD (default 10); for Copilot in AI credits (default 1000, at least 30).
+4. for Claude, asks for a token for the board's Explain page (run `claude setup-token` in another terminal and paste it) and writes it to `.env` (git-ignored, readable only by you). Copilot uses your gh token. Codex uses a separate login for Explain (see below).
 5. runs the self-check and links `~/.local/bin/agentctl` to this folder, unless another `agentctl` is already there;
 6. builds and starts the board in Docker on http://localhost:8766.
 
 Run it again any time to change settings, or to switch agents: each question shows your current value, and Enter keeps it.
+
+#### Using Codex
+
+Choose `codex` during setup. To switch an existing installation manually, edit these keys in `config.local.toml`, keeping your GitHub project and repository settings.
+
+```toml
+agent = "codex"
+orchestrator_model = "default"
+codex_timeout_minutes = 45
+```
+
+Check the host login with `codex login status`. Use a recent Codex CLI (tested flags with 0.180.0). The default model is selected by the CLI with user configuration disabled. The timeout limits the Codex process. It does not cap spending. The board and CLI show reported input plus output tokens, including cached input.
+
+For **Explain** in Docker, run `docker compose exec board codex login --device-auth` once after starting the board. The login lives in a separate Docker volume. Use `docker compose exec board codex logout` to remove it. Host runs work independently of this login. Explain uses the CLI default model in read-only mode with a ten-minute timeout.
 
 ### 3. Try it
 1. Add the `bot` label to an issue on your project board, in one of your `allowed_repos`.
@@ -60,40 +75,43 @@ GH_TOKEN=$(gh auth token) docker compose up -d --build
 The board shares the host's process view (`pid: host`) to tell live runs from dead ones.
 
 ## How it works
-```
-you ─▶ agentctl run ─▶ pick ticket (label `bot`, allowed repo, labeled by an allowed user)
-                             ─▶ label `bot-working`, branch (feat/N-title or fix/N-title) linked to the issue, fresh worktree
-                             ─▶ claude -p or copilot -p prompts/orchestrator.md (agent.go)
-                                  scout ─▶ spec ─▶ (unclear? read the other repos, comment questions,
-                                        list needed changes there, stop ─▶ agentctl opens them as issues)
-                                  plan (posted on the issue) ─▶ builder ─▶ tester ─▶ reviewer  (loop ≤3)
-                                  commit, push, gh pr create, write lessons/
-                             ─▶ label bot-pr-ready | bot-needs-info | bot-failed, result printed to the terminal
-```
+Every provider uses the same Go controller. Each role starts a fresh CLI session in the same worktree. Go supplies the role instructions, issue, reviewed lessons, feedback and previous reports. The configured model is used for every role.
+
+1. **Scout** checks the issue against the code, identifies risks and records baseline checks.
+2. **Orchestrator** verifies the findings and writes the spec and plan. For new work, the host posts the plan before starting the builder. Unclear or high-stakes changes stop for clarification.
+3. **Builder** implements the plan and reports test evidence.
+4. **Tester** independently runs checks. A fixable failure goes back to the builder. An unavailable check stops the run.
+5. **Reviewer** checks the tested change. A request for changes starts another build and test round. Three rounds is the limit.
+6. **agentctl** verifies the reviewed files, checks for common secret patterns, commits and pushes, then opens a PR with the spec, changes, tests and review verdict. Review feedback follows the same stages and updates the existing PR. You merge it.
+
+The scout, planner and reviewer must leave the checkout unchanged. Go checks snapshots including untracked files. A missing, malformed or out-of-order verdict stops the run. Role reports can include lesson notes for manual promotion.
 
 ## Layout
 | Path | What |
 |---|---|
 | `agentctl` (`*.go`) | The whole tool, one Go binary. `agentctl run`: the loop, one ticket per run, guarded by a lock. `agentctl board`: the live board. `agentctl guard`: the safety hook. Build with `go build -o agentctl .` |
 | `config.toml` | Defaults. Your own settings (board, repos, agent, allowed labelers, model, spending limit) are in `config.local.toml` (git-ignored), written by `agentctl setup`. Any key there overrides `config.toml`. |
-| `agent.go` | The two agents: how a run starts `claude` or `copilot`, and how their JSON events become board lines, the result and the cost. |
+| `agent.go` | Starts the selected agent and translates its JSON events into board activity and usage. |
+| `workflow.go`, `stage.go` | Stage order, role instructions, verdicts, retry limits and usage accounting. |
+| `codex.go` | Codex command and event adapter. |
+| `publish.go` | Git snapshots, publication checks, commits, pushes and PRs. |
 | `agentctl` status/show/stop | `agentctl` lists runs (a `working` run whose agent process is gone shows `dead`), `agentctl show 218` (or the PR number, or `all`) shows recent activity, `agentctl stop 218` stops a run (ticket ends up `bot-failed`). |
 | `github_cards.go` | Syncs issue cards from GitHub using the bot’s state labels. |
 | `board.html` | The live board page, served by `agentctl board` on http://localhost:8766 |
 | `replay.go`, `replay.html` | The Replay page: turns a run's log into steps and plays them. |
-| `prompts/orchestrator.md` | The process the orchestrator follows. |
+| `prompts/stage.md`, `prompts/orchestrator.md`, `result.schema.json` | Common stage instructions, planner role and structured report format. |
 | `plugin/agents/` | scout, builder, tester, reviewer subagents. The scout (read-only) checks the ticket against the code before anything is built, and finds and runs the repo's check commands, which the others then use. |
-| `plugin/skills/lessons/` | The skill the orchestrator uses at the start of each run. Reviewed lessons are in `repos/<repo name>.md`; the guard keeps the bot from changing them. |
-| `guard.go` | Watcher: a PreToolUse hook (wired in `plugin/hooks/hooks.json`, which both agents load) that checks every tool call of the orchestrator and subagents and blocks credential access (reading the run's own saved command output is allowed), writes outside the worktree, publishing, merging, editing or closing on GitHub, rerunning, cancelling or deleting workflow runs, `gh api`, unsafe git, inline `node -e`, downloaded packages (`npx -y`, `go install`, `go get`) and system/network commands. Blocks are logged to `guard.jsonl` and shown by `agentctl` and on the board. After 3 blocks in one run agentctl stops it, labels the ticket `bot-failed` and comments the blocked calls and reasons on the issue. |
-| `settings.json` | Tool allow/deny list for the bot. Claude uses it as is; for Copilot, `agent.go` turns the allow list into `--allow-tool` rules. Copilot's rules are coarser (`gh pr` also allows `gh pr merge`), so the guard enforces what must never run, for both agents. |
+| `plugin/skills/lessons/` | Go loads the reviewed notes from `repos/<repo name>.md` for all stages. |
+| `guard.go` | Claude and Copilot pre-tool hook. Blocks are logged and three blocks across stages stop a run. Codex uses its CLI sandbox. |
+| `settings.json` | Claude tool rules and source of the Copilot tool allowlist. |
 | `lessons/` | Notes the bot writes after a run. They are not used until you copy the useful ones into `plugin/skills/lessons/repos/`. |
 
 ## Using it
 - Watch live on http://localhost:8766 (the board, started by `agentctl setup`). Columns: Working, Needs info, PR ready, Failed. Each card shows the active agent and its last actions; it refreshes every 2 seconds. The **Agents & skills** tab shows the prompts, subagents, skills and reviewed lessons the bot runs on.
 - The board checks GitHub about once a minute for open issues with a `bot-*` state label in `allowed_repos`. Cards loaded from GitHub show the issue title, status, PR and the account that last applied `bot-working` (👤). The live feed, cost, Explain and Replay are available only on the machine that ran the ticket.
 - Add the `bot` label to an issue on the board.
-- **Explain changes ✨** (PR-ready and Failed cards with a PR): a map of the repo with the PR's changed files highlighted, your agent's explanation grouped by functional change (before, after, how, what to check), and the diff of whatever you click. The agent (read-only tools; Claude: Sonnet, max $1; Copilot: its default model, max 30 AI credits) runs on the first open and is cached in `explain/` per PR commit.
-- **Replay ▶** (finished cards, Claude runs only): plays a past run back in 20 to 60 seconds from its log in `<work_dir>/logs/`: which agent was working, each edit as a diff, command output, verdicts and guard blocks. Pick an older run top right. It only reads the log: no agent runs and nothing changes. It shows code and command output from the target repo, so check the run before you share your screen.
+- **Explain changes ✨** (PR-ready and Failed cards with a PR): a map of the repo with the PR's changed files highlighted, your agent's explanation grouped by functional change (before, after, how, what to check), and the diff of whatever you click. The agent (read-only tools; Claude: Sonnet, max $1; Copilot: its default model, max 30 AI credits; Codex: default model, ten-minute timeout) runs on the first open and is cached in `explain/` per PR commit.
+- **Replay ▶** shows the recorded stages, activity, reports and outcome for each new run across all three providers. Legacy Claude logs still support detailed replay.
 - `bot-needs-info`: answer the questions on the issue, then add `bot` again.
 - Questions another allowed repo can answer, the bot answers itself by reading that repo (read-only checkouts in `<work_dir>/repos/`). If that repo needs a change first, agentctl (not the agent) opens an issue there with a "Blocks <ticket>" line, adds it to the board without the `bot` label, and comments the link on the ticket. At most 3 per run.
 - `bot-pr-ready`: review the PR. Comments, reviews and inline comments from `allowed_labelers` and `review_bots` (Copilot's inline comments) posted after the last run are picked up on the next run (before new tickets), unless the PR is approved: the bot pushes fixes to the same PR and replies with a 🤖 comment. Merge when happy.
@@ -118,17 +136,17 @@ The bot writes its own notes to `lessons/<date>-<repo name>-<ticket>.md`. It doe
 Lessons steer the bot, so never paste in text you have not read. Leave out secrets, and leave out facts about a single ticket.
 
 ## Adding a skill
-Put a folder with a `SKILL.md` in `plugin/skills/` (frontmatter: `name` and a `description` that says which code it is for). The scout, builder and reviewer load the one that fits the code. Read a skill before you add it: like lessons, it steers the bot. Skip skills that mostly run commands the guard blocks (`docker`, `kubectl`, `curl`): 3 guard blocks stop a run.
+Place a reviewed `SKILL.md` under `plugin/skills/<name>/`. The host supplies these instructions to all providers. Keep them short and omit secrets.
 
-## Other languages
+## Claude and Copilot tool permissions
 The bot may run npm, pnpm, node, Go, Python (`pytest`, `uv`, `ruff`, `mypy`), Cargo and `make` commands. For anything else, add the command to `allow` in `settings.json`, and block what it must never do (publish, run inline code) in `guard.go`. `make` and `uv run` run whatever the target repo defines, as `pnpm` scripts do, so only allow repos you trust.
 
-## Claude or Copilot
-Both agents load `plugin/` (the scout, builder, tester and reviewer subagents, the skills, and the guard hook) and follow the same prompts. Differences with Copilot:
-- No result schema: the prompt asks for the result as a JSON line at the end of the final reply.
-- The limit is in AI credits (`max_ai_credits`), and the board shows a run's cost as `N AIC` instead of dollars.
-- Subagents' `model:` lines (`plugin/agents/*.md`) name Claude models; Copilot runs them on its own default model.
-- Your own Copilot plugins, hooks and instructions in `~/.copilot` load too (Claude runs leave out your personal settings).
+## Provider requirements
 
-## Not in this version
-Claude runs with MCP servers disabled (`--strict-mcp-config`). Each run handles one ticket and finishes without waiting for remote CI. You choose which lessons to promote to the lessons skill.
+Use a trusted checkout and a dedicated OS account for unattended runs. Logs may contain command output. The controller checks CLI capabilities before claiming work. Tool restrictions and usage accounting depend on the provider.
+
+- **Codex** uses read-only mode for scout, planner and reviewer, and workspace-write for builder and tester. The timeout covers the combined workflow. The sandbox may allow reads of local files.
+- **Claude** uses structured output, the plugin guard and a shared dollar budget.
+- **Copilot** needs a CLI supporting JSON events, plugins, unattended execution and `--max-ai-credits`. Each stage receives the remaining credits. If fewer than 30 remain, the next stage cannot start. Copilot returns the report as a final JSON object.
+
+Runs finish without waiting for remote CI. Check the PR and CI results before merging.

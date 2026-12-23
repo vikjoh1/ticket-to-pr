@@ -11,10 +11,11 @@ review_bots = ["Copilot"]
 # Repos the bot may work in.
 allowed_repos = [] # yours, from agentctl setup: ["owner/name", ...]
 
-# Your agent, "claude" (the default) or "copilot", from agentctl setup. Claude's limit is max_budget_usd, Copilot's max_ai_credits.
+# Your agent, "claude" (the default), "copilot" or "codex", from agentctl setup. Claude's limit is max_budget_usd, Copilot's max_ai_credits.
 agent = "claude"
+codex_timeout_minutes = 45 # wall-clock limit, independent of token usage
 
-# Model for the orchestrator (spec + planning). Subagent models are set in plugin/agents/*.md (`model:`).
+# Model for every stage, including the planner, builder, tester and reviewer.
 orchestrator_model = "" # yours, from agentctl setup
 # docker-compose.yml mounts this folder: change it there too.
 work_dir = "~/.ticket-to-pr"
