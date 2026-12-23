@@ -1,0 +1,9 @@
+{"items":[
+ {"content":{"type":"Issue","number":1,"repository":"me/homelab"},"labels":["bot"]},
+ {"content":{"type":"Issue","number":2,"repository":"me/homelab"},"labels":["bug"]},
+ {"content":{"type":"Issue","number":3,"repository":"me/homelab"}},
+ {"content":{"type":"Issue","number":4,"repository":"me/other"},"labels":["bot"]},
+ {"content":{"type":"DraftIssue","title":"draft"},"labels":["bot"]},
+ {"content":{"type":"Issue","number":6,"repository":"me/dotfiles"},"labels":["robot","bot-working"]},
+ {"content":{"type":"Issue","number":7,"repository":"me/dotfiles"},"labels":["x","bot"]}
+]}

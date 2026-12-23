@@ -1,0 +1,29 @@
+# The board only; run ticket-to-pr on the host with `agentctl run`. Secrets and your identity come from .env (git-ignored), see README "Docker".
+services:
+  board:
+    build: .
+    restart: unless-stopped
+    user: ${BOARD_USER}
+    # host network: the board binds 127.0.0.1 on purpose, so it stays localhost-only
+    network_mode: host
+    # sees the host's claude processes, to tell live runs from dead ones
+    pid: host
+    environment:
+      # gh checks PRs with it; copilot signs in with it too
+      GH_TOKEN: ${GH_TOKEN}
+      # the Explain page asks your agent (read-only tools) to explain a PR; claude signs in with this token
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+    volumes:
+      # writable: the Explain page caches explanations in explain/
+      - ~/.ticket-to-pr:/home/board/.ticket-to-pr
+      - /etc/localtime:/etc/localtime:ro # timestamps are stored without a zone: use the host's
+      # the Agents & skills tab shows these; mounted, so edits show without a rebuild
+      - ./plugin:/app/plugin:ro
+      - ./prompts:/app/prompts:ro
+      # your settings: which agent explains PRs. Fails to start if missing (run agentctl setup) instead of creating a folder.
+      - type: bind
+        source: ./config.local.toml
+        target: /app/config.local.toml
+        read_only: true
+        bind:
+          create_host_path: false

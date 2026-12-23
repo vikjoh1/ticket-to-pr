@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explain changes · ticket-to-pr</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #06080c; --panel: rgba(18, 22, 30, .82); --text: #e8ebf1; --muted: #8b93a3; --line: rgba(255, 255, 255, .09);
+    --added: #3ee08f; --modified: #4da3ff; --deleted: #ff5c6c; --renamed: #ffc857; --accent: #b48cff;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 Inter, system-ui, sans-serif; color: var(--text); background: var(--bg); }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(40% 35% at 15% 10%, rgba(77, 163, 255, .14), transparent 70%), radial-gradient(35% 30% at 85% 5%, rgba(180, 140, 255, .14), transparent 70%); }
+  a { color: var(--modified); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; padding: 1.1rem 1.6rem .6rem; }
+  header h1 { margin: 0; font-size: 1.15rem; }
+  .back { color: var(--muted); text-decoration: none; font: .8rem var(--mono); }
+  .key { font: .78rem var(--mono); color: var(--muted); }
+  .state { margin-left: auto; font: 600 .75rem var(--mono); padding: .25rem .7rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .state.generating { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+  .state.failed { color: var(--deleted); border-color: color-mix(in srgb, var(--deleted) 50%, transparent); }
+  main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1.1rem; padding: .4rem 1.6rem 2rem; align-items: start; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .pane { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 1rem 1.1rem; }
+  #side { position: sticky; top: .8rem; max-height: calc(100vh - 1.6rem); overflow: auto; }
+  h2 { margin: 0 0 .6rem; font-size: .78rem; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+  .legend { display: flex; flex-wrap: wrap; gap: .8rem; margin-bottom: .8rem; font: .72rem var(--mono); color: var(--muted); }
+  .legend i { display: inline-block; width: .7rem; height: .7rem; border-radius: 3px; margin-right: .3rem; vertical-align: -1px; background: var(--c); }
+
+  /* Repo map: folders are boxes, changed files are coloured tiles; untouched folders stay folded */
+  .dir { border: 1px solid var(--line); border-radius: 10px; padding: .35rem .45rem .45rem; margin: .3rem 0; background: rgba(255, 255, 255, .02); }
+  .dir.hot { border-color: rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .035); }
+  .dir > .name { font: 600 .74rem var(--mono); color: var(--muted); display: flex; gap: .5rem; align-items: center; }
+  .dir.hot > .name { color: var(--text); }
+  .dir > .name .n { font-weight: 400; color: var(--muted); }
+  .kids { display: flex; flex-wrap: wrap; gap: .35rem; align-items: flex-start; margin-top: .3rem; }
+  .kids > .dir { flex: 1 1 100%; margin: 0; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .fold { font: .72rem var(--mono); color: var(--muted); background: rgba(255, 255, 255, .04); border: 1px dashed var(--line); border-radius: 8px; padding: .25rem .55rem; }
+  .fold:hover, .fold:focus-visible { color: var(--text); border-color: var(--muted); }
+  .file { font: .74rem var(--mono); text-align: left; border: 1px solid var(--line); border-radius: 8px; padding: .3rem .55rem; background: rgba(255, 255, 255, .03); color: var(--muted); }
+  .file.changed { color: var(--text); border-color: color-mix(in srgb, var(--c) 60%, transparent); background: color-mix(in srgb, var(--c) 16%, transparent);
+                  box-shadow: inset 3px 0 0 var(--c); min-width: calc(6rem + var(--w) * 1rem); }
+  .file .stat { display: block; font-size: .66rem; color: var(--muted); }
+  .file .stat b { color: var(--added); font-weight: 600; } .file .stat s { color: var(--deleted); text-decoration: none; }
+  .file .dots { display: flex; gap: .2rem; margin-top: .2rem; }
+  .file .dots span { width: .45rem; height: .45rem; border-radius: 50%; background: var(--cc); }
+  .file[aria-pressed="true"] { outline: 2px solid var(--text); outline-offset: 1px; }
+  #map.focus .file.changed:not(.hl) { opacity: .25; }
+  #map.focus .file.hl { box-shadow: inset 3px 0 0 var(--c), 0 0 18px -4px var(--c); }
+
+  /* Explanation */
+  .summary { font-size: .95rem; margin: 0 0 1rem; }
+  .muted { color: var(--muted); }
+  .changes { list-style: none; padding: 0; margin: 0; display: grid; gap: .6rem; }
+  .change { width: 100%; text-align: left; background: rgba(14, 17, 24, .9); border: 1px solid var(--line); border-left: 4px solid var(--cc); border-radius: 12px; padding: .7rem .85rem; }
+  .change[aria-pressed="true"] { border-color: var(--cc); box-shadow: 0 0 22px -8px var(--cc); }
+  .change h3 { margin: 0 0 .35rem; font-size: .95rem; color: var(--cc); }
+  .change dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: .25rem .7rem; font-size: .85rem; }
+  .change dt { font: 600 .7rem var(--mono); color: var(--muted); text-transform: uppercase; padding-top: .15rem; }
+  .change dd { margin: 0; color: #d3d8e2; }
+  .change dd.focus { color: #ffd9a0; }
+  .change .files { margin-top: .4rem; font: .7rem var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .spinner { display: inline-block; width: .8rem; height: .8rem; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; margin-right: .4rem; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Diff */
+  #diff { margin-top: 1.1rem; }
+  .diff-file { margin-top: .7rem; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .diff-file > div { font: 600 .74rem var(--mono); padding: .4rem .6rem; background: rgba(255, 255, 255, .05); overflow-wrap: anywhere; }
+  pre { margin: 0; padding: .4rem 0; font: 11.5px/1.5 var(--mono); overflow-x: auto; background: rgba(0, 0, 0, .35); }
+  pre span { display: block; padding: 0 .6rem; white-space: pre; }
+  pre .add { background: rgba(62, 224, 143, .12); color: #b9f5d4; }
+  pre .del { background: rgba(255, 92, 108, .12); color: #ffc2c8; }
+  pre .hunk { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--modified); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="/">← Board</a>
+  <h1 id="title">Loading…</h1>
+  <span class="key" id="key"></span>
+  <span class="state" id="state" role="status"></span>
+</header>
+<main>
+  <section class="pane" aria-labelledby="map-h">
+    <h2 id="map-h">Repository map</h2>
+    <div class="legend">
+      <span><i style="--c: var(--added)"></i>added</span><span><i style="--c: var(--modified)"></i>modified</span>
+      <span><i style="--c: var(--deleted)"></i>deleted</span><span><i style="--c: var(--renamed)"></i>renamed</span>
+      <span>dots: which change a file belongs to · dashed: untouched, click to unfold</span>
+    </div>
+    <div id="map"></div>
+  </section>
+  <section class="pane" id="side" aria-labelledby="ex-h">
+    <h2 id="ex-h">What changed</h2>
+    <div id="explanation"><p class="muted">Loading the PR…</p></div>
+    <div id="diff"></div>
+  </section>
+</main>
+<script>
+const KEY = new URLSearchParams(location.search).get("t") || "";
+const PALETTE = ["#b48cff", "#ffc857", "#ff7ac6", "#4dd6c9", "#ff9b54", "#8fd14f"];
+const OTHER = "#8b93a3";
+
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs))
+    k === "style" ? e.setAttribute("style", v) : k === "dataset" ? Object.assign(e.dataset, v) : (e[k] = v);
+  e.append(...children.filter(c => c != null && c !== false));  // always text nodes: PR, diff and Claude text are untrusted
+  return e;
+}
+
+let diffs = new Map();     // path -> { status, lines }
+let changed = new Map();   // path -> { additions, deletions, status }
+let groups = [];           // [{ change, color, files: Set }]
+let selected = null;       // { kind: "change" | "file", value }
+const unfolded = new Set(); // folder paths the user opened
+
+// gh pr diff: split per file, and read added/deleted/renamed from the headers.
+function parseDiff(text) {
+  const out = new Map();
+  for (const part of text.split(/^(?=diff --git )/m)) {
+    const head = part.match(/^diff --git a\/(.+?) b\/(.+)$/m);
+    if (!head) continue;
+    const status = /^new file mode/m.test(part) ? "added" : /^deleted file mode/m.test(part) ? "deleted" : /^rename from/m.test(part) ? "renamed" : "modified";
+    const at = part.search(/^@@/m);
+    out.set(status === "deleted" ? head[1] : head[2], { status, lines: at < 0 ? [] : part.slice(at).split("\n") });
+  }
+  return out;
+}
+
+function buildTree(paths) {
+  const root = { name: "", path: "", dirs: new Map(), files: [], total: 0, hot: 0 };
+  for (const p of paths) {
+    const parts = p.split("/");
+    let node = root;
+    node.total++; if (changed.has(p)) node.hot++;
+    for (const [i, part] of parts.slice(0, -1).entries()) {
+      const path = parts.slice(0, i + 1).join("/");
+      if (!node.dirs.has(part)) node.dirs.set(part, { name: part, path, dirs: new Map(), files: [], total: 0, hot: 0 });
+      node = node.dirs.get(part);
+      node.total++; if (changed.has(p)) node.hot++;
+    }
+    node.files.push(p);
+  }
+  return root;
+}
+
+function groupsOf(path) { return groups.filter(g => g.files.has(path)); }
+
+function fileTile(path) {
+  const ch = changed.get(path);
+  const name = path.split("/").pop();
+  if (!ch) return el("button", { className: "file", title: path, onclick: () => select("file", path) }, name);
+  const lines = ch.additions + ch.deletions;
+  return el("button", {
+    className: "file changed", title: `${path}  +${ch.additions} −${ch.deletions}`, dataset: { path },
+    style: `--c: var(--${ch.status}); --w: ${Math.min(10, Math.log2(lines + 1)).toFixed(1)}`,
+    ariaPressed: String(selected?.kind === "file" && selected.value === path), onclick: () => select("file", path),
+  }, name, el("span", { className: "stat" }, el("b", {}, `+${ch.additions}`), " ", el("s", {}, `−${ch.deletions}`)),
+     el("span", { className: "dots" }, ...groupsOf(path).map(g => el("span", { style: `--cc: ${g.color}`, title: g.change.title }))));
+}
+
+function dirBox(node, isRoot) {
+  const open = isRoot || node.hot > 0 || unfolded.has(node.path);
+  if (!open) return el("button", { className: "fold", onclick: () => { unfolded.add(node.path); renderMap(); } }, `${node.name}/ · ${node.total}`);
+  const dirs = [...node.dirs.values()].sort((a, b) => (b.hot > 0) - (a.hot > 0) || a.name.localeCompare(b.name));
+  const hotFiles = node.files.filter(p => changed.has(p));
+  const coldFiles = node.files.filter(p => !changed.has(p));
+  const showCold = unfolded.has(node.path + "/*");
+  return el("div", { className: "dir" + (node.hot ? " hot" : "") },
+    el("div", { className: "name" }, isRoot ? KEY.split("#")[0] : `${node.name}/`, el("span", { className: "n" }, node.hot ? `${node.hot} of ${node.total} changed` : `${node.total} files`)),
+    el("div", { className: "kids" },
+      ...hotFiles.map(fileTile),
+      ...dirs.filter(d => d.hot).map(d => dirBox(d)),
+      ...dirs.filter(d => !d.hot).map(d => dirBox(d)),
+      ...(showCold ? coldFiles.map(fileTile)
+        : coldFiles.length ? [el("button", { className: "fold", onclick: () => { unfolded.add(node.path + "/*"); renderMap(); } }, `+${coldFiles.length} files`)] : [])));
+}
+
+let tree;
+function renderMap() {
+  const map = document.getElementById("map");
+  map.replaceChildren(dirBox(tree, true));
+  map.classList.toggle("focus", !!selected);
+  const hl = selected?.kind === "change" ? groups[selected.value].files : selected?.kind === "file" ? new Set([selected.value]) : new Set();
+  for (const t of map.querySelectorAll(".file.changed")) t.classList.toggle("hl", hl.has(t.dataset.path));
+}
+
+function renderDiff(paths, heading) {
+  const box = document.getElementById("diff");
+  if (!paths.length) return box.replaceChildren();
+  box.replaceChildren(el("h2", {}, heading), ...paths.map(p => {
+    const d = diffs.get(p);
+    const lines = d?.lines || [];
+    const shown = lines.slice(0, 1500);
+    return el("div", { className: "diff-file" }, el("div", {}, `${p}${d ? ` · ${d.status}` : ""}`),
+      el("pre", {}, ...shown.map(l => el("span", { className: l.startsWith("@@") ? "hunk" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "" }, l || " ")),
+        lines.length > shown.length ? el("span", { className: "hunk" }, `… ${lines.length - shown.length} more lines: see the PR`) : null,
+        !d ? el("span", {}, changed.has(p) ? "(binary or no text diff)" : "(unchanged in this PR)") : null));
+  }));
+}
+
+function select(kind, value) {
+  selected = selected && selected.kind === kind && selected.value === value ? null : { kind, value };
+  renderMap();
+  for (const b of document.querySelectorAll(".change")) b.ariaPressed = String(selected?.kind === "change" && selected.value === Number(b.dataset.i));
+  if (!selected) return renderDiff([], "");
+  if (kind === "change") renderDiff([...groups[value].files], `Diff · ${groups[value].change.title}`);
+  else renderDiff([value], groupsOf(value).length ? `Diff · part of: ${groupsOf(value).map(g => g.change.title).join(", ")}` : "Diff");
+}
+
+function renderExplanation(ex) {
+  const known = new Set(changed.keys());
+  groups = ex.changes.map((change, i) => ({ change, color: PALETTE[i % PALETTE.length], files: new Set(change.files.filter(f => known.has(f))) }));
+  const covered = new Set(groups.flatMap(g => [...g.files]));
+  const rest = [...known].filter(p => !covered.has(p));
+  if (rest.length) groups.push({ change: { title: "Other changed files", before: "", after: "", how: "Not assigned to a change by the explanation.", review_focus: "", files: rest }, color: OTHER, files: new Set(rest) });
+  document.getElementById("explanation").replaceChildren(
+    el("p", { className: "summary" }, ex.summary),
+    el("ol", { className: "changes" }, ...groups.map((g, i) => el("li", {},
+      el("button", { className: "change", style: `--cc: ${g.color}`, dataset: { i }, ariaPressed: "false", onclick: () => select("change", i) },
+        el("h3", {}, g.change.title),
+        el("dl", {},
+          ...(g.change.before ? [el("dt", {}, "Before"), el("dd", {}, g.change.before)] : []),
+          ...(g.change.after ? [el("dt", {}, "After"), el("dd", {}, g.change.after)] : []),
+          el("dt", {}, "How"), el("dd", {}, g.change.how),
+          ...(g.change.review_focus ? [el("dt", {}, "Check"), el("dd", { className: "focus" }, g.change.review_focus)] : [])),
+        el("div", { className: "files" }, `${g.files.size} file${g.files.size === 1 ? "" : "s"} · click to highlight and show the diff`))))));
+  renderMap();
+}
+
+function setState(cls, text, spinner) {
+  const s = document.getElementById("state");
+  s.className = "state " + cls;
+  s.replaceChildren(spinner ? el("span", { className: "spinner" }) : null, text);
+}
+
+async function poll(sha, started) {
+  const res = await fetch(`/api/explain/result?t=${encodeURIComponent(KEY)}&sha=${sha}`);
+  const r = res.ok ? await res.json() : { state: "failed", error: await res.text() };
+  if (r.state === "ready") { setState("ready", "explained"); return renderExplanation(r.explanation); }
+  if (r.state === "failed") {
+    setState("failed", "explanation failed");
+    return document.getElementById("explanation").replaceChildren(el("p", { className: "muted" }, `Claude could not explain this PR: ${r.error}. Reload the page to retry.`));
+  }
+  setState("generating", `Claude is reading the PR · ${Math.round((Date.now() - started) / 1000)}s`, true);
+  setTimeout(() => poll(sha, started), 3000);
+}
+
+async function load() {
+  document.getElementById("key").textContent = KEY;
+  const res = await fetch(`/api/explain?t=${encodeURIComponent(KEY)}`);
+  if (!res.ok) {
+    document.getElementById("title").textContent = "Cannot explain this ticket";
+    return document.getElementById("explanation").replaceChildren(el("p", { className: "muted" }, await res.text()));
+  }
+  const data = await res.json();
+  const title = document.getElementById("title");
+  title.replaceChildren(/^https:\/\/github\.com\//.test(data.pr.url) ? el("a", { href: data.pr.url, target: "_blank", rel: "noopener" }, `#${data.pr.number} ${data.pr.title}`) : `#${data.pr.number} ${data.pr.title}`);
+  document.title = `Explain #${data.pr.number} · ticket-to-pr`;
+  diffs = parseDiff(data.diff);
+  changed = new Map(data.pr.files.map(f => [f.path, { additions: f.additions, deletions: f.deletions, status: diffs.get(f.path)?.status || "modified" }]));
+  tree = buildTree([...new Set([...data.tree, ...changed.keys()])]);  // deleted files are not in the head tree
+  renderMap();
+  document.getElementById("explanation").replaceChildren(el("p", { className: "muted" }, "The map is ready; click a file to see its diff. Claude is writing the explanation (about a minute the first time, then cached until the PR changes)."));
+  poll(data.pr.headRefOid, Date.now());
+}
+load().catch(e => { document.getElementById("title").textContent = "Error"; setState("failed", String(e)); });
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+config.local.toml
+/agentctl
+.env
+ticket-to-pr
+/lessons

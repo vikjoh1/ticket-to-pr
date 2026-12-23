@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replay · ticket-to-pr</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #06080c; --panel: rgba(18, 22, 30, .82); --text: #e8ebf1; --muted: #8b93a3; --line: rgba(255, 255, 255, .09);
+    --good: #3ee08f; --bad: #ff5c6c; --warn: #ffb347;
+    --orchestrator: #b48cff; --scout: #4fe0d0; --builder: #4da3ff; --tester: #ffc857; --reviewer: #ff7ac6; --agentctl: #8b93a3;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 14px/1.45 Inter, system-ui, sans-serif; color: var(--text); background: var(--bg); }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; transition: background .6s;
+    background: radial-gradient(45% 40% at 50% 0, color-mix(in srgb, var(--now, var(--orchestrator)) 20%, transparent), transparent 70%); }
+  button, select { font: inherit; color: inherit; cursor: pointer; background: rgba(255, 255, 255, .05); border: 1px solid var(--line); border-radius: 9px; padding: .3rem .7rem; }
+  option { background: #12161e; }
+  :focus-visible { outline: 2px solid var(--builder); outline-offset: 2px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: 1rem 1.6rem .4rem; }
+  h1 { margin: 0; font-size: 1.15rem; }
+  h1 a { color: inherit; text-decoration: none; } h1 a:hover { text-decoration: underline; }
+  .back, .key { color: var(--muted); text-decoration: none; font: .8rem var(--mono); }
+  #run { margin-left: auto; font: .78rem var(--mono); }
+
+  /* Agents */
+  #agents { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1.6rem; padding: .8rem 1.6rem; margin: 0; list-style: none; }
+  .agent { position: relative; padding: .7rem .9rem; border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); border-radius: 14px; background: var(--panel);
+           opacity: .5; transition: opacity .3s, box-shadow .3s, border-color .3s, transform .3s; min-width: 0; }
+  .agent + .agent::before { content: "→"; position: absolute; left: -1.25rem; top: 50%; transform: translateY(-50%); color: var(--muted); }
+  .agent.used { opacity: .8; }
+  .agent.now { opacity: 1; transform: translateY(-2px); border-color: var(--c); box-shadow: 0 0 34px -6px var(--c); }
+  .agent b { color: var(--c); }
+  .agent .badge { float: right; font: 600 .7rem var(--mono); color: var(--bc); }
+  .agent p { margin: .2rem 0 0; font: .74rem var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.1rem; }
+  .agent.now p { color: var(--text); }
+
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 1.1rem; padding: .2rem 1.6rem .8rem; }
+  .pane { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  h2 { margin: 0; padding: .7rem 1rem .5rem; font-size: .76rem; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+
+  /* Feed */
+  #feed { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 0 .6rem .8rem; }
+  #feed button { display: grid; grid-template-columns: 3.1rem 1fr; gap: .1rem .6rem; width: 100%; text-align: left; border: 0; border-left: 3px solid var(--c); border-radius: 0 8px 8px 0;
+                 background: none; padding: .28rem .6rem; margin: .1rem 0; font: .76rem/1.45 var(--mono); }
+  #feed button:hover { background: rgba(255, 255, 255, .05); }
+  #feed .last button { background: color-mix(in srgb, var(--c) 14%, transparent); }
+  #feed time { color: var(--muted); }
+  #feed .what { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  #feed .agent-step .what, #feed .report .what, #feed .end .what, #feed .say .what { font-family: Inter, system-ui, sans-serif; font-size: .84rem; }
+  #feed .agent-step .what { font-weight: 700; color: var(--c); }
+  #feed .tag { grid-column: 2; font-weight: 600; color: var(--tc); }
+  #feed .wait .what::after { content: " ●"; color: var(--c); animation: blink .8s infinite alternate; }
+  @keyframes blink { to { opacity: .2; } }
+
+  /* Right side: the last edit, command output or report */
+  #files { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0 1rem .6rem; max-height: 5.6rem; overflow-y: auto; }
+  .file { font: .7rem var(--mono); padding: .15rem .55rem; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+  .file.now { color: var(--text); border-color: var(--builder); box-shadow: 0 0 14px -4px var(--builder); }
+  .file b { color: var(--good); font-weight: 600; } .file s { color: var(--bad); text-decoration: none; }
+  #view-name { padding: .45rem 1rem; font: 600 .76rem var(--mono); background: rgba(255, 255, 255, .05); overflow-wrap: anywhere; }
+  #view { flex: 1; overflow: auto; margin: 0; padding: .5rem 0; font: 12px/1.55 var(--mono); background: rgba(0, 0, 0, .35); }
+  #view span { display: block; padding: 0 1rem; white-space: pre-wrap; overflow-wrap: anywhere; animation: line .25s backwards; animation-delay: calc(var(--i) * 18ms); }
+  #view .add { background: rgba(62, 224, 143, .13); color: #b9f5d4; } #view .del { background: rgba(255, 92, 108, .13); color: #ffc2c8; }
+  #view .prose { font: .9rem/1.6 Inter, system-ui, sans-serif; }
+  @keyframes line { from { opacity: 0; transform: translateX(-8px); } }
+
+  /* Player */
+  footer { display: flex; align-items: center; gap: .9rem; padding: .7rem 1.6rem 1rem; border-top: 1px solid var(--line); background: rgba(10, 12, 18, .9); }
+  #play { width: 2.8rem; height: 2.8rem; padding: 0; border-radius: 50%; font-size: 1.1rem; color: #06080c; background: var(--good); border: 0; box-shadow: 0 0 24px -4px var(--good); }
+  #clock { font: .78rem var(--mono); color: var(--muted); white-space: nowrap; min-width: 7rem; font-variant-numeric: tabular-nums; }
+  .track { position: relative; flex: 1; padding-top: 1.3rem; }
+  #seek { width: 100%; margin: 0; display: block; accent-color: var(--good); }
+  #lanes { display: flex; height: 6px; margin: .25rem 8px 0; border-radius: 3px; overflow: hidden; }
+  #lanes i { background: var(--c); }
+  #marks { position: absolute; inset: 0 8px auto; height: 1.2rem; }
+  #marks button { position: absolute; transform: translateX(-50%); padding: 0; border: 0; background: none; font-size: .85rem; line-height: 1.2rem; color: var(--c); }
+  #error { padding: 2rem 1.6rem; color: var(--muted); }
+  @media (max-width: 900px) {
+    body { height: auto; } main { grid-template-columns: 1fr; } .pane { height: 60vh; } #agents { grid-template-columns: 1fr 1fr; }
+    footer { position: sticky; bottom: 0; flex-wrap: wrap; } .track { flex-basis: 100%; order: 3; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="/">← Board</a>
+  <h1 id="title">Loading…</h1>
+  <span class="key" id="key"></span>
+  <select id="run" aria-label="Run" hidden></select>
+</header>
+<p id="error" role="alert" hidden></p>
+<ol id="agents" aria-label="Agents"></ol>
+<main id="stage" hidden>
+  <section class="pane" aria-labelledby="feed-h"><h2 id="feed-h">What happened</h2><ol id="feed"></ol></section>
+  <section class="pane" aria-labelledby="view-h">
+    <h2 id="view-h">Files touched</h2>
+    <div id="files"></div>
+    <div id="view-name"></div>
+    <pre id="view" tabindex="0" aria-labelledby="view-name"></pre>
+  </section>
+</main>
+<footer id="player" hidden>
+  <button id="play" aria-label="Play">▶</button>
+  <span id="clock"></span>
+  <div class="track">
+    <div id="marks"></div>
+    <input type="range" id="seek" min="0" max="1000" value="0" step="1" aria-label="Position in the run">
+    <div id="lanes" aria-hidden="true"></div>
+  </div>
+  <select id="speed" aria-label="Speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+</footer>
+<script>
+const params = new URLSearchParams(location.search);
+const KEY = params.get("t") || "";
+const AGENTS = ["orchestrator", "scout", "builder", "tester", "reviewer"];
+const TAGS = {  // step status -> label, colour
+  failed: ["✖ failed", "var(--bad)"], denied: ["⊘ needs approval, so it was denied", "var(--warn)"], guard: ["🛡 blocked by the guard", "var(--bad)"],
+  changes: ["↺ changes required", "var(--warn)"], pr_ready: ["🚀 PR ready", "var(--good)"], needs_info: ["? needs info", "var(--warn)"],
+};
+const MAX_LINES = 400;  // of an edit or file on screen
+const $ = id => document.getElementById(id);
+const color = who => `var(--${AGENTS.includes(who) ? who : "agentctl"})`;
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const safeUrl = u => (/^https:\/\//.test(u || "") ? u : null);
+
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k === "style" ? e.setAttribute("style", v) : (e[k] = v);
+  e.append(...children.filter(c => c != null && c !== false));  // always text nodes: ticket, code and agent text is untrusted
+  return e;
+}
+
+let steps = [], at = [], length = 1;  // at[i]: when step i shows, in seconds of playback at 1x; length: the whole playback
+let pos = 0, playing = false, lastFrame = 0, shown = -1, viewed = null;
+
+// Lines an edit removes and adds, between the lines both sides share at the start and end.
+function diffLines(s) {
+  const a = s.old ? s.old.split("\n") : [], b = (s.new || "").split("\n");
+  let head = 0, tail = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  while (tail < a.length - head && tail < b.length - head && a.at(-1 - tail) === b.at(-1 - tail)) tail++;
+  return [...a.slice(0, head).map(l => ["", l]), ...a.slice(head, a.length - tail).map(l => ["del", l]),
+          ...b.slice(head, b.length - tail).map(l => ["add", l]), ...a.slice(a.length - tail).map(l => ["", l])];
+}
+console.assert(JSON.stringify(diffLines({ old: "a\nb\nc", new: "a\nx\nc" })) === '[["","a"],["del","b"],["add","x"],["","c"]]', "diffLines() is broken");
+
+const plain = text => text.replace(/\*\*(.+?)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1");  // markdown marks are noise here
+const isEdit = s => s.kind === "edit" || s.kind === "write";
+const isShip = s => s.kind === "bash" && s.status === "ok" && /\bgit push\b|\bgh pr create\b/.test(s.text);
+
+// Long waits are shortened and bursts are stretched, so every step is visible and a run takes 20 to 60 seconds.
+function schedule() {
+  const weight = steps.map((s, i) => (i ? Math.min(6, Math.max(isEdit(steps[i - 1]) ? 1.5 : .4, s.t - steps[i - 1].t)) : 0));
+  const total = weight.reduce((a, b) => a + b, 0) || 1;
+  length = Math.min(60, Math.max(20, steps.length * .3));
+  let sum = 0;
+  at = weight.map(w => (sum += w) / total * length);
+}
+
+// The moment in the real run that a playback position stands for.
+function realTime(p) {
+  const i = at.findLastIndex(x => x <= p);
+  if (i >= steps.length - 1) return steps.at(-1).t;
+  return steps[i].t + (steps[i + 1].t - steps[i].t) * (p - at[i]) / (at[i + 1] - at[i] || 1);
+}
+
+function stepItem(s, i) {
+  const what = s.kind === "agent" ? `→ ${s.to}: ${s.text}` : s.kind === "bash" ? `$ ${s.text}`
+    : s.kind === "edit" ? `✎ ${s.file}` : s.kind === "write" ? `＋ ${s.file}` : s.kind === "report" ? `${s.who} reports: ${plain(s.text)}` : s.kind === "tool" ? s.text : plain(s.text);
+  const tag = TAGS[s.status] || (s.kind === "report" && s.status === "ok" ? [s.who === "reviewer" ? "✓ approved" : "✓ passed", "var(--good)"] : null);
+  return el("li", { className: s.kind === "agent" ? "agent-step" : s.kind, style: `--c: ${color(s.kind === "agent" ? s.to : s.who)}`, hidden: true },
+    el("button", { onclick: () => { pause(); go(at[i]); } },
+      el("time", {}, mmss(s.t)), el("span", { className: "what" }, what),
+      tag ? el("span", { className: "tag", style: `--tc: ${tag[1]}` }, tag[0]) : null));
+}
+
+function marker(s) {
+  if (s.kind === "end") return [(TAGS[s.status] || TAGS.failed)[0].split(" ")[0], `Ended: ${s.status}`, (TAGS[s.status] || TAGS.failed)[1]];
+  if (s.status === "guard") return ["🛡", "Blocked by the guard", "var(--bad)"];
+  if (s.kind === "report" && s.status === "failed") return ["✖", "Tester: a criterion fails", "var(--bad)"];
+  if (s.kind === "report" && s.status === "changes") return ["↺", "Reviewer wants changes", "var(--warn)"];
+  if (s.kind === "report" && s.status === "ok") return ["✓", s.who === "reviewer" ? "Reviewer approved" : "Tester passed", color(s.who)];
+  if (isShip(s)) return ["⇡", "Pushed", "var(--good)"];
+  return null;
+}
+
+function build() {
+  $("agents").replaceChildren(...AGENTS.map(a => el("li", { className: "agent", id: `a-${a}`, style: `--c: ${color(a)}` },
+    el("span", { className: "badge" }), el("b", {}, a), el("p", {}))));
+  $("feed").replaceChildren(...steps.map(stepItem));
+  $("marks").replaceChildren(...steps.flatMap((s, i) => {
+    const m = marker(s);
+    return m ? [el("button", { title: `${mmss(s.t)} ${m[1]}`, ariaLabel: `${m[1]} at ${mmss(s.t)}`, style: `left: ${at[i] / length * 100}%; --c: ${m[2]}`,
+      onclick: () => { pause(); go(at[i]); } }, m[0])] : [];
+  }));
+  $("lanes").replaceChildren(...steps.slice(0, -1).map((s, i) => el("i", { style: `--c: ${color(activeAt(i))}; width: ${(at[i + 1] - at[i]) / length * 100}%` })));
+}
+
+const activeAt = i => (steps[i].kind === "agent" ? steps[i].to : steps[i].kind === "report" ? "orchestrator" : steps[i].who);
+
+function showAgents(n) {
+  const now = steps[n].kind === "end" ? "" : activeAt(n);
+  document.body.style.setProperty("--now", steps[n].kind === "end" ? (TAGS[steps[n].status] || TAGS.failed)[1] : color(now));
+  const past = steps.slice(0, n + 1);
+  for (const a of AGENTS) {
+    const card = $(`a-${a}`);
+    const rounds = past.filter(s => s.kind === "agent" && s.to === a).length;
+    const last = past.findLast(s => s.who === a && s.kind !== "report" || s.to === a);
+    const verdict = past.findLast(s => s.kind === "report" && s.who === a && s.status);
+    card.className = `agent${a === now ? " now" : ""}${last ? " used" : ""}`;
+    card.ariaCurrent = a === now ? "step" : null;
+    const [badge, , text] = card.children;
+    const back = verdict && a !== now;
+    badge.textContent = (back ? { ok: "✓ ", failed: "✖ ", changes: "↺ " }[verdict.status] : "") + (rounds > 1 ? `round ${rounds}` : "");
+    badge.style.setProperty("--bc", back ? { ok: "var(--good)", failed: "var(--bad)", changes: "var(--warn)" }[verdict.status] : "var(--muted)");
+    text.textContent = last ? (last.file || last.text).split("\n")[0] : "";
+  }
+}
+
+function showFiles(n) {
+  const files = new Map();
+  let current = null;
+  for (const s of steps.slice(0, n + 1)) {
+    if (!isEdit(s) || !["ok", undefined].includes(s.status)) continue;
+    const f = files.get(s.file) || { add: 0, del: 0 };
+    for (const [kind] of diffLines(s)) if (kind) f[kind]++;
+    files.set(s.file, f);
+    current = s.file;
+  }
+  $("files").replaceChildren(...(files.size ? [...files].map(([name, f]) => el("span", { className: `file${name === current ? " now" : ""}`, title: name },
+    `${name.split("/").pop()} `, el("b", {}, `+${f.add}`), " ", f.del ? el("s", {}, `−${f.del}`) : null)) : [el("span", { className: "file" }, "none yet")]));
+  const now = $("files").querySelector(".now");
+  if (now) $("files").scrollTop = now.offsetTop - $("files").offsetTop;
+}
+
+// The newest step worth reading: code, a message, or a command's output once it is back.
+function showView(n, real) {
+  const s = steps.slice(0, n + 1).findLast(s => isEdit(s) || ["say", "report", "end", "agent"].includes(s.kind) || s.output && s.done <= real);
+  if (!s || s === viewed) return;
+  viewed = s;
+  $("view-name").textContent = isEdit(s) ? `${s.who} ${s.kind === "edit" ? "edits" : "writes"} ${s.file}` : s.kind === "agent" ? `${s.who} hands over to ${s.to}`
+    : s.output ? `$ ${s.text}`.slice(0, 300) : s.kind === "end" ? "Result" : `${s.who} ${s.kind === "report" ? "reports" : "says"}`;
+  const lines = isEdit(s) ? diffLines(s) : (s.output || plain(s.text)).split("\n").map(l => [s.output ? "" : "prose", l]);
+  $("view").replaceChildren(...lines.slice(0, MAX_LINES).map(([kind, l], i) => el("span", { className: kind, style: `--i: ${Math.min(i, 40)}` }, l || " ")),
+    ...(lines.length > MAX_LINES ? [el("span", {}, `… ${lines.length - MAX_LINES} more lines`)] : []));
+  $("view").scrollTop = 0;
+}
+
+function go(p) {
+  pos = Math.min(length, Math.max(0, p));
+  const n = Math.max(0, at.findLastIndex(x => x <= pos + 1e-6)), real = realTime(pos);
+  const items = $("feed").children;
+  if (n !== shown) {
+    for (let i = 0; i < items.length; i++) {
+      items[i].hidden = i > n;
+      items[i].classList.toggle("last", i === n);
+    }
+    showAgents(n);
+    showFiles(n);
+    const feed = $("feed");
+    feed.scrollTop = feed.scrollHeight;
+    shown = n;
+  }
+  for (let i = 0; i <= n; i++) items[i].classList.toggle("wait", steps[i].kind !== "end" && steps[i].done > real);
+  showView(n, real);
+  $("seek").value = pos / length * 1000;
+  $("seek").ariaValueText = `${mmss(real)} of ${mmss(steps.at(-1).t)}`;
+  $("clock").textContent = `${mmss(real)} / ${mmss(steps.at(-1).t)}`;
+}
+
+function frame(now) {
+  if (!playing) return;
+  go(pos + (now - lastFrame) / 1000 * Number($("speed").value));
+  lastFrame = now;
+  if (pos >= length) return pause();
+  requestAnimationFrame(frame);
+}
+function setPlay(on) {
+  playing = on;
+  $("play").textContent = on ? "❚❚" : "▶";
+  $("play").ariaLabel = on ? "Pause" : "Play";
+}
+function play() {
+  if (pos >= length) pos = 0;
+  setPlay(true);
+  lastFrame = performance.now();
+  requestAnimationFrame(frame);
+}
+function pause() { setPlay(false); }
+
+$("play").addEventListener("click", () => (playing ? pause() : play()));
+$("seek").addEventListener("input", e => { pause(); go(e.target.value / 1000 * length); });
+$("run").addEventListener("change", e => load(e.target.value));
+document.addEventListener("keydown", e => {
+  if (!steps.length || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("select, input")) return;
+  if (e.key === " " && !e.target.closest("button, a")) { e.preventDefault(); playing ? pause() : play(); }
+  const to = { ArrowLeft: shown - 1, ArrowRight: shown + 1 }[e.key];
+  if (to != null && at[to] != null) { e.preventDefault(); pause(); go(at[to]); }
+});
+
+const runLabel = r => `${r.slice(0, 4)}-${r.slice(4, 6)}-${r.slice(6, 8)} ${r.slice(9, 11)}:${r.slice(11, 13)}`;
+function fail(text) {
+  $("error").textContent = text;
+  $("error").hidden = false;
+  $("agents").hidden = $("stage").hidden = $("player").hidden = true;
+}
+
+async function load(run) {
+  pause();
+  $("key").textContent = KEY;
+  const res = await fetch(`/api/replay?t=${encodeURIComponent(KEY)}&run=${encodeURIComponent(run)}`);
+  if (!res.ok) { $("title").textContent = "Cannot replay this ticket"; return fail(await res.text()); }
+  const data = await res.json();
+  $("title").replaceChildren(safeUrl(data.url) ? el("a", { href: data.url, target: "_blank", rel: "noopener" }, data.title || KEY) : data.title || KEY);
+  document.title = `Replay ${KEY.split("/").pop()} · ticket-to-pr`;
+  $("run").replaceChildren(...data.runs.map(r => el("option", { value: r, selected: r === data.run }, `Run ${runLabel(r)}`)));
+  $("run").hidden = false;
+  history.replaceState(null, "", `?t=${encodeURIComponent(KEY)}&run=${data.run}`);
+  if (data.error) { steps = []; return fail(data.error); }
+  $("error").hidden = true;
+  $("agents").hidden = $("stage").hidden = $("player").hidden = false;
+  steps = data.steps;
+  shown = -1;
+  viewed = null;
+  schedule();
+  build();
+  go(0);
+  play();
+}
+load(params.get("run") || "").catch(e => { $("title").textContent = "Error"; fail(String(e)); });
+</script>
+</body>
+</html>

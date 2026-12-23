@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ticket-to-pr · live</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #06080c; --panel: rgba(18, 22, 30, .72); --text: #e8ebf1; --muted: #8b93a3; --line: rgba(255, 255, 255, .08);
+    --working: #4da3ff; --needs_info: #ffb347; --pr_ready: #3ee08f; --failed: #ff5c6c; --archived: #9d8cff;
+    --orchestrator: #b48cff; --scout: #4fe0d0; --builder: #4da3ff; --tester: #ffc857; --reviewer: #ff7ac6; --agentctl: #8b93a3;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  }
+  @property --angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font: 14px/1.45 Inter, system-ui, sans-serif; color: var(--text); background: var(--bg); overflow-x: hidden; }
+
+  /* Background: drifting aurora + perspective grid */
+  body::before, body::after { content: ""; position: fixed; inset: -20%; z-index: -2; pointer-events: none; }
+  body::before {
+    background:
+      radial-gradient(40% 35% at 20% 20%, rgba(77, 163, 255, .18), transparent 70%),
+      radial-gradient(35% 30% at 80% 10%, rgba(180, 140, 255, .16), transparent 70%),
+      radial-gradient(40% 40% at 60% 90%, rgba(62, 224, 143, .10), transparent 70%);
+    animation: drift 24s ease-in-out infinite alternate;
+  }
+  body::after {
+    z-index: -1;
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse at 50% 0%, #000 10%, transparent 70%);
+    animation: gridmove 6s linear infinite;
+  }
+  @keyframes drift { to { transform: translate(4%, 3%) rotate(6deg) scale(1.08); } }
+  @keyframes gridmove { to { background-position: 0 48px, 48px 0; } }
+
+  /* Header */
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; padding: 1.4rem 1.6rem .8rem; }
+  h1 { margin: 0; font-size: 1.5rem; letter-spacing: -.02em;
+       background: linear-gradient(90deg, #fff, var(--working), var(--orchestrator), var(--pr_ready), #fff);
+       background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+       animation: shimmer 8s linear infinite; }
+  @keyframes shimmer { to { background-position: 300% 0; } }
+  .live { display: inline-flex; align-items: center; gap: .45rem; font: 600 .72rem var(--mono); letter-spacing: .12em;
+          color: var(--pr_ready); padding: .25rem .6rem; border: 1px solid rgba(62, 224, 143, .35); border-radius: 999px; }
+  .live.off { color: var(--failed); border-color: rgba(255, 92, 108, .4); }
+  .dot { width: .55rem; height: .55rem; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 0 currentColor; animation: ping 1.6s infinite; }
+  @keyframes ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 70%, transparent); } 100% { box-shadow: 0 0 0 .6rem transparent; } }
+  .poll { color: var(--muted); font: .72rem var(--mono); }
+  .stats { display: flex; gap: .8rem; margin-left: auto; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: .45rem .9rem; min-width: 6.5rem; backdrop-filter: blur(10px); }
+  .stat b { display: block; font: 700 1.35rem var(--mono); font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; }
+
+  /* Columns */
+  main { display: grid; grid-template-columns: repeat(4, minmax(270px, 1fr)); gap: 1.1rem; padding: .6rem 1.6rem 3rem; align-items: start; }
+  section > h2 { display: flex; align-items: center; gap: .5rem; margin: 0 0 .8rem; font-size: .78rem; text-transform: uppercase; letter-spacing: .1em; }
+  section > h2::after { content: ""; flex: 1; height: 2px; background: linear-gradient(90deg, var(--c), transparent); border-radius: 2px; }
+  .count { font: 700 .75rem var(--mono); color: var(--bg); background: var(--c); border-radius: 999px; padding: .05rem .5rem; }
+  .empty { color: var(--muted); font-style: italic; padding: 1.2rem; text-align: center; border: 1px dashed var(--line); border-radius: 14px; }
+  .empty::after { content: "…"; display: inline-block; width: 1em; text-align: left; animation: dots 1.5s steps(4) infinite; overflow: hidden; vertical-align: bottom; }
+  @keyframes dots { from { width: 0; } to { width: 1em; } }
+
+  /* Cards */
+  .card { position: relative; border-radius: 14px; margin-bottom: .9rem; padding: 1px; background: var(--line); animation: pop .5s cubic-bezier(.2, .9, .3, 1.3) both; }
+  @keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+  .card.s-working { background: conic-gradient(from var(--angle), transparent 0 60%, var(--agent, var(--working)) 80%, transparent 100%), var(--line);
+                    animation: pop .5s cubic-bezier(.2, .9, .3, 1.3) both, spin 3s linear infinite; box-shadow: 0 0 32px -8px var(--agent, var(--working)); }
+  @keyframes spin { to { --angle: 360deg; } }
+  .card.s-pr_ready { background: linear-gradient(135deg, rgba(62, 224, 143, .6), var(--line) 50%); }
+  .card.s-failed { background: linear-gradient(135deg, rgba(255, 92, 108, .6), var(--line) 50%); }
+  .card.s-needs_info { background: linear-gradient(135deg, rgba(255, 179, 71, .6), var(--line) 50%); }
+  .inner { background: rgba(14, 17, 24, .94); border-radius: 13px; padding: .85rem .95rem; backdrop-filter: blur(12px); }
+  .top { display: flex; justify-content: space-between; gap: .5rem; font: .72rem var(--mono); color: var(--muted); }
+  .title { display: block; margin: .3rem 0 .2rem; color: var(--text); font-weight: 650; font-size: .98rem; text-decoration: none; line-height: 1.3; }
+  a.title:hover, a.title:focus-visible { color: var(--working); }
+  .branch { font: .72rem var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .row { display: flex; align-items: center; gap: .6rem; margin-top: .6rem; flex-wrap: wrap; }
+  .agent { display: inline-flex; align-items: center; gap: .4rem; font: 700 .72rem var(--mono); color: var(--agent); padding: .18rem .6rem;
+           border-radius: 999px; background: color-mix(in srgb, var(--agent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--agent) 40%, transparent); }
+  .owner { font: 700 .72rem var(--mono); color: var(--text); padding: .18rem .6rem; border: 1px solid var(--line); border-radius: 999px; }
+  .timer { font: .75rem var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .round { font: .7rem var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: .05rem .4rem; }
+
+  /* Pipeline */
+  .pipe { display: grid; grid-template-columns: repeat(5, 1fr); margin: .75rem 0 .2rem; position: relative; }
+  .pipe::before { content: ""; position: absolute; top: .4rem; left: 10%; right: 10%; height: 2px; background: var(--line); }
+  .pipe .bar { position: absolute; top: .4rem; left: 10%; height: 2px; background: linear-gradient(90deg, var(--orchestrator), var(--agent, var(--working)));
+               transition: width .8s cubic-bezier(.2, .8, .2, 1); box-shadow: 0 0 8px var(--agent, var(--working)); }
+  .step { position: relative; text-align: center; font: .62rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .step i { display: block; width: .85rem; height: .85rem; margin: 0 auto .3rem; border-radius: 50%; background: var(--bg); border: 2px solid var(--line); position: relative; z-index: 1; }
+  .step.done i { background: var(--sc); border-color: var(--sc); }
+  .step.done { color: var(--text); }
+  .step.now i { border-color: var(--sc); background: var(--bg); box-shadow: 0 0 0 0 var(--sc); animation: ring 1.4s infinite; }
+  .step.now { color: var(--sc); font-weight: 700; }
+  @keyframes ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--sc) 80%, transparent); } 100% { box-shadow: 0 0 0 .55rem transparent; } }
+
+  /* Feed */
+  ol { list-style: none; margin: .7rem 0 0; padding: .5rem .6rem; font: 11.5px/1.45 var(--mono); background: rgba(0, 0, 0, .35); border-radius: 9px; border: 1px solid var(--line); }
+  li { display: grid; grid-template-columns: auto auto 1fr; gap: .45rem; padding: .12rem 0; overflow-wrap: anywhere; }
+  li time { color: #5d6575; }
+  li .who { color: var(--agent); font-weight: 700; }
+  li.new { animation: slidein .55s cubic-bezier(.2, .9, .3, 1) both, flash 1.6s ease-out; }
+  @keyframes slidein { from { opacity: 0; transform: translateX(-10px); } }
+  @keyframes flash { 0% { background: color-mix(in srgb, var(--agent) 25%, transparent); } 100% { background: transparent; } }
+  .s-working li:last-child span:last-child::after { content: "▍"; color: var(--agent); margin-left: .15rem; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  details summary { cursor: pointer; color: var(--muted); font: .72rem var(--mono); margin-top: .45rem; }
+  .summary { margin-top: .6rem; font-size: .86rem; color: #c9cfda; }
+  .btn { display: inline-flex; align-items: center; gap: .4rem; margin-top: .7rem; padding: .4rem .8rem; border-radius: 9px; font-weight: 700; font-size: .82rem;
+         color: #04140b; background: var(--pr_ready); text-decoration: none; box-shadow: 0 0 20px -4px var(--pr_ready); transition: transform .15s; }
+  .btn:hover, .btn:focus-visible { transform: translateY(-1px) scale(1.03); }
+  .btn.replay { color: #04121f; background: var(--working); box-shadow: 0 0 20px -4px var(--working); }
+  .btn + .btn { margin-left: .4rem; }
+  .btn.explain { color: #12081f; background: var(--orchestrator); box-shadow: 0 0 20px -4px var(--orchestrator); }
+  .cost { font: .75rem var(--mono); color: var(--muted); }
+  /* Budget meter: spend against the run's limit; amber from 80%, red from 95% */
+  .budget { height: 3px; margin-top: .35rem; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .budget i { display: block; height: 100%; background: var(--bc); box-shadow: 0 0 8px var(--bc); transition: width .8s cubic-bezier(.2, .8, .2, 1); }
+
+  /* Review chip on PR-ready cards */
+  .review { font: 700 .68rem var(--mono); padding: .15rem .5rem; border-radius: 6px; border: 1px solid var(--rc); color: var(--rc);
+            background: color-mix(in srgb, var(--rc) 12%, transparent); }
+
+  /* Guard blocks */
+  .blocked { font: 700 .68rem var(--mono); padding: .15rem .5rem; border-radius: 6px; border: 1px solid var(--failed); color: var(--failed);
+             background: color-mix(in srgb, var(--failed) 12%, transparent); }
+  .blocked-list li { display: block; }
+  .blocked-list { margin: .45rem 0 0; padding: .4rem .6rem; font: 11px/1.45 var(--mono); color: #ffb3ba; list-style: none;
+                  border: 1px solid color-mix(in srgb, var(--failed) 40%, transparent); border-radius: 9px; }
+
+  /* Tabs */
+  [hidden] { display: none !important; }
+  .tabs { display: flex; gap: .3rem; padding: .25rem; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; }
+  .tabs button { font: 600 .78rem Inter, system-ui, sans-serif; color: var(--muted); background: none; border: 0; border-radius: 999px; padding: .35rem .9rem; cursor: pointer; }
+  .tabs button[aria-selected="true"] { color: var(--bg); background: var(--text); }
+
+  /* How it works */
+  #how { max-width: 860px; margin: 0 auto; padding: .6rem 1.6rem 4rem; }
+  #how > p { color: var(--muted); margin: 0 0 1.4rem; }
+  .node { background: rgba(14, 17, 24, .94); border: 1px solid var(--line); border-left: 3px solid var(--c, var(--agentctl)); border-radius: 12px; padding: .8rem 1rem; }
+  .node b { display: block; color: var(--c, var(--text)); margin-bottom: .2rem; }
+  .node ul { margin: .3rem 0 0; padding-left: 1.1rem; color: #c9cfda; }
+  .node li { display: list-item; padding: .1rem 0; }  /* the feed's li grid must not apply here */
+  .node p { margin: 0; color: #c9cfda; }
+  code { font: .82em var(--mono); background: rgba(255, 255, 255, .07); padding: .05rem .3rem; border-radius: 4px; }
+  .arrow { display: flex; align-items: center; gap: .6rem; height: 2.4rem; margin-left: 1.4rem; font: .72rem var(--mono); color: var(--muted); }
+  .arrow::before { content: ""; width: 2px; height: 100%; background: linear-gradient(var(--line), var(--muted)); }
+  .arrow::after { content: "▼"; order: -1; margin-right: -1.15rem; align-self: flex-end; font-size: .6rem; color: var(--muted); }
+  .guarded { position: relative; border: 2px dashed color-mix(in srgb, var(--failed) 55%, transparent); border-radius: 16px; padding: 0 1rem 1rem; }
+  .guard-tag { position: relative; top: -.85rem; margin-bottom: -.1rem; font: 600 .72rem var(--mono); color: var(--failed); background: var(--bg); padding: .2rem .5rem;
+               border: 1px solid color-mix(in srgb, var(--failed) 55%, transparent); border-radius: 8px; }
+  .loop { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: center; gap: .5rem; margin: .2rem 0; }
+  .loop .node { text-align: center; }
+  .loop .to { color: var(--muted); }
+  .loop-back { grid-column: 1 / -1; text-align: center; font: .72rem var(--mono); color: var(--muted); border: 1px solid var(--line); border-top: 0;
+               border-radius: 0 0 12px 12px; padding: .5rem .6rem .3rem; margin: -.1rem 8% 0; }
+  .outcomes { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; }
+  .side { margin-top: 1.6rem; display: grid; grid-template-columns: repeat(2, 1fr); gap: .8rem; }
+  @media (max-width: 640px) {
+    .outcomes, .side { grid-template-columns: 1fr; }
+    .loop { grid-template-columns: 1fr; } .loop .to { transform: rotate(90deg); justify-self: center; }
+  }
+
+  /* Agents & skills */
+  #docs { max-width: 1240px; margin: 0 auto; padding: .6rem 1.6rem 4rem; }
+  #docs > p { color: var(--muted); margin: 0 0 1.4rem; }
+  #docs section { margin-bottom: 2rem; }
+  .docs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 1rem; }
+  .doc { position: relative; overflow: hidden; border: 1px solid color-mix(in srgb, var(--c) 28%, transparent); border-radius: 16px;
+         background: radial-gradient(22rem 11rem at 0 0, color-mix(in srgb, var(--c) 20%, transparent), transparent 75%), rgba(14, 17, 24, .92);
+         animation: pop .5s cubic-bezier(.2, .9, .3, 1.3) backwards; animation-delay: calc(var(--i) * 50ms);
+         transition: transform .25s, border-color .25s, box-shadow .25s; }
+  .doc:hover, .doc[open] { border-color: var(--c); box-shadow: 0 10px 40px -14px var(--c); }
+  .doc:not([open]):hover { transform: translateY(-4px); }
+  .doc[open] { grid-column: 1 / -1; }
+  #docs summary { display: grid; grid-template-columns: auto 1fr auto; gap: .2rem .9rem; align-items: center; margin: 0; padding: 1rem 1.1rem;
+                  list-style: none; cursor: pointer; color: var(--text); font: inherit; }
+  #docs summary:focus-visible { outline-offset: -3px; border-radius: 16px; }
+  #docs summary::-webkit-details-marker { display: none; }
+  #docs summary::after { content: "▸"; grid-area: 1 / 3; color: var(--c); transition: transform .25s; }
+  #docs [open] > summary::after { transform: rotate(90deg); }
+  .doc .icon { display: grid; place-items: center; width: 2.7rem; height: 2.7rem; font-size: 1.3rem; border-radius: 12px;
+               background: color-mix(in srgb, var(--c) 16%, transparent); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+               box-shadow: 0 0 22px -4px var(--c); }
+  .doc .name { min-width: 0; overflow-wrap: anywhere; }
+  .doc .name b { display: block; color: var(--c); font-size: 1.05rem; }
+  .doc .name span { color: var(--muted); font: .68rem var(--mono); }
+  .doc .purpose { grid-column: 1 / -1; margin: .6rem 0 0; color: #c9cfda; }
+  .doc:not([open]) .purpose { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .doc .chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
+  .doc .chips span { font: .66rem var(--mono); color: var(--muted); padding: .12rem .5rem; border: 1px solid var(--line); border-radius: 999px; }
+  .doc .chips .model { color: var(--c); border-color: color-mix(in srgb, var(--c) 45%, transparent); }
+  .md { padding: 1.1rem 1.4rem 1.4rem; border-top: 1px solid var(--line); background: rgba(0, 0, 0, .35); color: #c9cfda; line-height: 1.6; overflow-wrap: anywhere; }
+  .md > * { max-width: 90ch; }
+  .md p { margin: .45rem 0; }
+  .md :is(h3, h4, h5, h6) { margin: 1.4rem 0 .5rem; color: var(--c); font-size: 1.05rem; }
+  .md h3 { font-size: 1.2rem; }
+  .md > :first-child { margin-top: 0; }
+  .md :is(ul, ol) { list-style: disc; margin: .4rem 0; padding: 0 0 0 1.4rem; font: inherit; background: none; border: 0; }  /* undo the feed's list styles */
+  .md ol { list-style: decimal; }
+  .md li { display: list-item; padding: .15rem 0; }
+  .md li::marker { color: var(--c); }
+  .md strong { color: #fff; }
+  .md a { color: var(--c); }
+  .md code { color: color-mix(in srgb, var(--c) 55%, #fff); }
+  .md pre { margin: .6rem 0; padding: .8rem 1rem; font: 12px/1.6 var(--mono); white-space: pre-wrap; background: rgba(0, 0, 0, .45); border: 1px solid var(--line); border-radius: 10px; }
+
+  /* Archive */
+  #archive { margin: 0 1.6rem 3rem; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(10px); }
+  #archive > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: .6rem; padding: .9rem 1.1rem;
+                       font-size: .78rem; text-transform: uppercase; letter-spacing: .1em; font-weight: 700; --c: var(--archived); }
+  #archive > summary::-webkit-details-marker { display: none; }
+  #archive > summary::before { content: "▸"; transition: transform .25s; color: var(--muted); }
+  #archive[open] > summary::before { transform: rotate(90deg); }
+  #archive > summary .hint { margin-left: auto; color: var(--muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
+  #col-archived { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: .8rem; padding: 0 1.1rem 1.1rem; align-items: start;
+                  animation: unfold .35s ease-out; }
+  @keyframes unfold { from { opacity: 0; transform: translateY(-6px); } }
+  .card.archived { margin: 0; background: linear-gradient(135deg, color-mix(in srgb, var(--archived) 55%, transparent), var(--line) 50%); }
+  .card.archived .pipe, .card.archived ol, .card.archived details, .card.archived .summary, .card.archived .branch { display: none; }
+  .card.archived .btn { background: transparent; color: var(--text); border: 1px solid var(--line); box-shadow: none; margin-top: .5rem; }
+
+  /* Cards flying between columns */
+  ::view-transition-group(*) { animation-duration: .7s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+
+  .confetti { position: fixed; width: 8px; height: 12px; border-radius: 2px; pointer-events: none; z-index: 10; }
+
+  :focus-visible { outline: 2px solid var(--working); outline-offset: 2px; }
+  @media (max-width: 1100px) { main { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 640px) { main { grid-template-columns: 1fr; } .stats { margin-left: 0; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ticket-to-pr</h1>
+  <span class="live" id="live" role="status"><span class="dot"></span><span id="live-text">LIVE</span></span>
+  <span class="poll">last poll <span class="timer" id="last-poll" data-mode="ago">never</span></span>
+  <nav class="tabs" role="tablist" aria-label="View">
+    <button role="tab" id="tab-board" aria-controls="board" aria-selected="true">Board</button>
+    <button role="tab" id="tab-how" aria-controls="how" aria-selected="false">How it works</button>
+    <button role="tab" id="tab-docs" aria-controls="docs" aria-selected="false">Agents &amp; skills</button>
+  </nav>
+</header>
+<main id="board" role="tabpanel" aria-labelledby="tab-board"></main>
+<details id="archive">
+  <summary>📦 Archive <span class="count" id="n-archived">0</span><span class="hint">approved, merged or closed PRs</span></summary>
+  <div id="col-archived"></div>
+</details>
+<section id="how" role="tabpanel" aria-labelledby="tab-how" hidden>
+  <p>One ticket per run. Every run follows the same path; the board's columns are where it ends up.</p>
+
+  <div class="node" style="--c: var(--needs_info)"><b>1 · You label a ticket</b>
+    <p>Add <code>bot</code> to an issue on your project board.</p></div>
+  <div class="arrow">when you run <code>agentctl run</code></div>
+
+  <div class="node"><b>2 · <code>agentctl run</code> picks work</b>
+    <ul>
+      <li>One run at a time: a lock file makes a second <code>agentctl run</code> exit.</li>
+      <li>First: a <code>bot-pr-ready</code> ticket your agentctl made, whose open, not yet approved PR got new comments from <code>allowed_labelers</code> or Copilot.</li>
+      <li>Otherwise: a <code>bot</code> ticket in <code>allowed_repos</code>, and only if one of <code>allowed_labelers</code> added the label.</li>
+    </ul></div>
+  <div class="arrow"></div>
+
+  <div class="node"><b>3 · Claim it</b>
+    <ul>
+      <li>Label <code>bot-working</code> (removes <code>bot</code>).</li>
+      <li>Branch <code>feat/N-title</code> (<code>fix/</code> for bug labels) linked to the issue; a re-run reuses it.</li>
+      <li>Fresh git worktree of the repo on that branch.</li>
+    </ul></div>
+  <div class="arrow">claude -p prompts/orchestrator.md</div>
+
+  <div class="guarded">
+    <div class="guard-tag">🛡 Guard checks every tool call: blocks secrets, writes outside the worktree, publishing, unsafe git, inline code · 3 blocks → run stopped</div>
+    <div class="node" style="--c: var(--scout)"><b>4 · scout</b>
+      <p>Checks the ticket against the code, read-only: is it ready, which files, what could break, what is unclear.</p></div>
+    <div class="arrow"></div>
+    <div class="node" style="--c: var(--orchestrator)"><b>5 · Orchestrator: spec and plan</b>
+      <p>Checks the scout's findings and writes testable acceptance criteria. If the ticket is unclear, or touches auth, migrations, infrastructure or deletes data, it posts questions on the issue and stops (<em>needs info</em>). Otherwise it posts the plan there and starts building.</p></div>
+    <div class="arrow"></div>
+    <div class="loop">
+      <div class="node" style="--c: var(--builder)"><b>builder</b><p>changes code + tests</p></div><span class="to" aria-hidden="true">→</span>
+      <div class="node" style="--c: var(--tester)"><b>tester</b><p>checks every criterion</p></div><span class="to" aria-hidden="true">→</span>
+      <div class="node" style="--c: var(--reviewer)"><b>reviewer</b><p>correctness, security, scope</p></div>
+      <div class="loop-back">↺ a test fails or the reviewer wants changes → back to builder, at most 3 rounds</div>
+    </div>
+    <div class="arrow"></div>
+    <div class="node" style="--c: var(--orchestrator)"><b>6 · Ship</b>
+      <p>Commit, <code>git push -u origin HEAD</code>, open the PR, write notes to <code>lessons/</code>. It never merges.</p></div>
+  </div>
+  <div class="arrow">result → label on the issue</div>
+
+  <div class="outcomes">
+    <div class="node" style="--c: var(--pr_ready)"><b>🚀 PR ready</b>
+      <p>You review. New comments from you or Copilot are fixed on the same PR by the next run. Merge when happy.</p></div>
+    <div class="node" style="--c: var(--needs_info)"><b>? Needs info</b>
+      <p>Answer the questions on the issue, then add <code>bot</code> again.</p></div>
+    <div class="node" style="--c: var(--failed)"><b>✖ Failed</b>
+      <p>Read the comment on the issue (and <code>agentctl show N</code>), fix the ticket or ticket-to-pr, add <code>bot</code> again.</p></div>
+  </div>
+
+  <div class="side">
+    <div class="node"><b>Watching</b>
+      <p>Every step lands in <code>board.json</code>: this board and <code>agentctl</code> read it. <code>agentctl stop N</code> ends a run.</p></div>
+    <div class="node"><b>Limits</b>
+      <p>Budget per run (<code>max_budget_usd</code>), an allow list of commands (<code>settings.json</code>), no MCP servers, no merging.</p></div>
+  </div>
+</section>
+<section id="docs" role="tabpanel" aria-labelledby="tab-docs" hidden>
+  <p>The instructions the agents run on, read from the files in this repo. Click one to read it in full.</p>
+  <div id="docs-list"></div>
+</section>
+<script>
+const COLUMNS = [["working", "⚙ Working"], ["needs_info", "? Needs info"], ["pr_ready", "🚀 PR ready"], ["failed", "✖ Failed"]];
+const STAGES = [["spec", "orchestrator"], ["build", "builder"], ["test", "tester"], ["review", "reviewer"], ["ship", "pr_ready"]];
+const AGENT_STAGE = { scout: 0, builder: 1, tester: 2, reviewer: 3 };
+const FEED_LINES = 6;
+const ARCHIVED = new Set(["APPROVED", "MERGED", "CLOSED"]);
+const REVIEW = {  // label, colour
+  APPROVED: ["✓ approved", "var(--pr_ready)"], MERGED: ["⇡ merged", "var(--archived)"], CLOSED: ["✕ closed", "var(--muted)"],
+  CHANGES_REQUESTED: ["changes requested", "var(--needs_info)"], REVIEW_REQUIRED: ["awaiting review", "var(--working)"],
+  PENDING: ["awaiting review", "var(--working)"],
+};
+const placeOf = c => (c.status !== "working" && ARCHIVED.has(c.review) ? "archived" : c.status);
+const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const cards = new Map();  // key -> { el, sig, status }
+const seen = new Set();   // feed lines already shown, so only new ones animate
+const open = new Set();   // expanded "all lines" sections
+let first = true;
+
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs))
+    k === "style" ? e.setAttribute("style", v) : k === "dataset" ? Object.assign(e.dataset, v) : (e[k] = v);
+  e.append(...children.filter(c => c != null && c !== false));  // always text nodes: ticket and agent text is untrusted
+  return e;
+}
+const safeUrl = u => (/^https:\/\//.test(u || "") ? u : null);  // pr_url comes from the agent: never allow javascript: links
+const agentVar = who => `var(--${["orchestrator", "scout", "builder", "tester", "reviewer"].includes(who) ? who : "agentctl"})`;
+const vtName = key => "c" + [...key].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36);
+
+function since(iso) {
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso)) / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s` : `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
+}
+
+function stageOf(c) {
+  if (c.status === "pr_ready") return 5;
+  let stage = 0;
+  for (const [, who, text] of c.activity || []) {
+    if (who in AGENT_STAGE) stage = AGENT_STAGE[who];
+    else if (who === "orchestrator" && /git (commit|push)|gh pr create/.test(text)) stage = 4;
+  }
+  return stage;
+}
+
+function pipeline(c) {
+  const stage = stageOf(c);
+  const steps = STAGES.map(([label, who], i) => el("div", {
+    className: "step" + (i < stage ? " done" : i === stage && c.status === "working" ? " now" : ""),
+    style: `--sc: ${who === "pr_ready" ? "var(--pr_ready)" : agentVar(who)}`,
+  }, el("i"), label));
+  const bar = el("div", { className: "bar", style: `width: ${Math.min(stage, 4) * 20}%` });
+  return el("div", { className: "pipe", role: "img", ariaLabel: `stage: ${STAGES[Math.min(stage, 4)][0]}` }, bar, ...steps);
+}
+
+function feed(key, lines) {
+  return el("ol", {}, ...lines.map(([t, who, text]) => {
+    const id = `${key}|${t}|${who}|${text}`;
+    const isNew = !first && !seen.has(id);
+    seen.add(id);
+    return el("li", { className: isNew ? "new" : "", style: `--agent: ${agentVar(who)}` },
+      el("time", { dateTime: t }, t.slice(11, 19)), el("span", { className: "who" }, who), el("span", {}, text));
+  }));
+}
+
+function budget(c) {
+  const spent = c.cost ?? c.credits;
+  if (spent == null || !c.limit) return null;
+  const pct = Math.min(100, spent / c.limit * 100);
+  const color = pct >= 95 ? "var(--failed)" : pct >= 80 ? "var(--needs_info)" : "var(--pr_ready)";
+  const limit = c.cost != null ? `$${c.limit}` : `${c.limit} AIC`;
+  return el("div", { className: "budget", role: "meter", ariaValueMin: 0, ariaValueMax: 100, ariaValueNow: Math.round(pct),
+                     ariaLabel: `budget: ${Math.round(pct)}% of ${limit}`, title: `${Math.round(pct)}% of the ${limit} limit` },
+    el("i", { style: `width: ${pct}%; --bc: ${color}` }));
+}
+
+function body(key, c) {
+  const activity = c.activity || [];
+  const working = c.status === "working";
+  const rounds = activity.filter(([, , text]) => text.startsWith("→ builder")).length;
+  const older = activity.slice(0, -FEED_LINES);
+  const pr = safeUrl(c.pr_url);
+  return el("div", { className: "inner" },
+    el("div", { className: "top" }, el("span", {}, key.split("/").pop()), c.cost != null ? el("span", { className: "cost" }, `$${c.cost.toFixed(2)}`) : c.credits != null ? el("span", { className: "cost" }, `${Math.round(c.credits)} AIC`) : null),
+    budget(c),
+    REVIEW[c.review] ? el("div", { className: "row" }, el("span", { className: "review", style: `--rc: ${REVIEW[c.review][1]}` }, REVIEW[c.review][0])) : null,
+    c.blocked?.length ? el("details", {},
+      el("summary", {}, el("span", { className: "blocked" }, `🛡 ${c.blocked.length} blocked`)),
+      el("ul", { className: "blocked-list" }, ...c.blocked.map(b => el("li", {}, `${b.at.slice(11)} ${b.tool}: ${b.reason}`)))) : null,
+    safeUrl(c.url) ? el("a", { className: "title", href: c.url, target: "_blank", rel: "noopener" }, c.title || key)
+                   : el("span", { className: "title" }, c.title || key),
+    c.branch ? el("div", { className: "branch" }, `⎇ ${c.branch}`) : null,
+    !c.owner && (working || c.status === "pr_ready") ? pipeline(c) : null,  // owner: from GitHub, which has no feed, stage, diff or log
+    el("div", { className: "row" },
+      c.owner ? el("span", { className: "owner" }, `👤 ${c.owner}`) : null,
+      working && c.agent ? el("span", { className: "agent", style: `--agent: ${agentVar(c.agent)}` }, el("span", { className: "dot" }), c.agent) : null,
+      rounds > 1 ? el("span", { className: "round" }, `round ${rounds}/3`) : null,
+      el("span", { className: "timer", dataset: { since: working ? c.started : c.updated, mode: working ? "run" : "ago" } })),
+    !working && c.summary ? el("div", { className: "summary" }, c.summary) : null,
+    pr ? el("a", { className: "btn", href: pr, target: "_blank", rel: "noopener" }, placeOf(c) === "archived" ? "Open PR →" : "Review PR →") : null,
+    !c.owner && pr && ["pr_ready", "failed"].includes(placeOf(c)) ? el("a", { className: "btn explain", href: `/explain?t=${encodeURIComponent(key)}`, target: "_blank", rel: "noopener" }, "Explain changes ✨") : null,
+    !c.owner && !working && c.credits == null ? el("a", { className: "btn replay", href: `/replay?t=${encodeURIComponent(key)}` }, "Replay ▶") : null,  // credits: Copilot logs can't be replayed
+    c.owner ? null : feed(key, activity.slice(-FEED_LINES)),
+    older.length ? el("details", { open: open.has(key), ontoggle: e => (e.target.open ? open.add(key) : open.delete(key)) },
+      el("summary", {}, `${older.length} earlier lines`), feed(key, older)) : null);
+}
+
+function render(entries) {
+  const live = new Set(entries.map(([k]) => k));
+  for (const [k, card] of cards) if (!live.has(k)) { card.el.remove(); cards.delete(k); }
+
+  for (const status of [...COLUMNS.map(([s]) => s), "archived"]) {
+    const list = document.getElementById(`col-${status}`);
+    const mine = entries.filter(([, c]) => placeOf(c) === status);
+    const els = mine.map(([k, c]) => {
+      let card = cards.get(k);
+      if (!card) {
+        card = { el: el("article", { style: `view-transition-name: ${vtName(k)}` }) };
+        cards.set(k, card);
+      }
+      const sig = JSON.stringify(c);
+      if (card.sig !== sig) {  // rebuild only on change, so running animations are not restarted every poll
+        card.el.className = `card s-${c.status}${placeOf(c) === "archived" ? " archived" : ""}`;
+        card.el.style.setProperty("--agent", agentVar(c.agent));
+        card.el.replaceChildren(body(k, c));
+        card.sig = sig;
+      }
+      card.status = placeOf(c);
+      return card.el;
+    });
+    const want = els.length ? els : [el("p", { className: "empty" }, status === "working" ? "Waiting for tickets" : status === "archived" ? "Nothing archived yet" : "Nothing here")];
+    const same = want.length === list.children.length && want.every((e, i) => e === list.children[i]);
+    if (!same && !(els.length === 0 && list.firstElementChild?.classList.contains("empty"))) list.replaceChildren(...want);
+    document.getElementById(`n-${status}`).textContent = mine.length;
+  }
+  tick();
+}
+
+function tick() {
+  for (const t of document.querySelectorAll(".timer[data-since]"))
+    t.textContent = t.dataset.mode === "run" ? `⏱ ${since(t.dataset.since)}` : `${since(t.dataset.since)} ago`;
+}
+
+function countTo(node, to, fmt) {
+  const from = Number(node.dataset.v || 0);
+  node.dataset.v = to;
+  if (REDUCE || from === to) return (node.textContent = fmt(to));
+  const start = performance.now();
+  const step = now => {
+    const p = Math.min(1, (now - start) / 900), e = 1 - (1 - p) ** 3;
+    node.textContent = fmt(from + (to - from) * e);
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function confetti(target) {
+  const r = target.getBoundingClientRect();
+  const colors = ["--pr_ready", "--working", "--orchestrator", "--tester", "--reviewer"].map(v => getComputedStyle(document.documentElement).getPropertyValue(v));
+  for (let i = 0; i < 70; i++) {
+    const p = el("div", { className: "confetti", style: `left:${r.left + r.width / 2}px; top:${r.top + 30}px; background:${colors[i % colors.length]}` });
+    document.body.append(p);
+    const a = Math.random() * Math.PI * 2, d = 80 + Math.random() * 220;
+    p.animate([
+      { transform: "translate(0,0) rotate(0)", opacity: 1 },
+      { transform: `translate(${Math.cos(a) * d}px, ${Math.sin(a) * d - 80}px) rotate(${Math.random() * 720}deg)`, opacity: 1, offset: .6 },
+      { transform: `translate(${Math.cos(a) * d * 1.2}px, ${Math.sin(a) * d + 160}px) rotate(${Math.random() * 1080}deg)`, opacity: 0 },
+    ], { duration: 1400 + Math.random() * 800, easing: "cubic-bezier(.2,.7,.3,1)" }).onfinish = () => p.remove();
+  }
+}
+
+function setLive(ok, msg) {
+  document.getElementById("live").classList.toggle("off", !ok);
+  document.getElementById("live-text").textContent = ok ? "LIVE" : msg;
+}
+
+async function refresh() {
+  let data;
+  try {
+    const res = await fetch("/api/board");
+    data = await res.json();
+    setLive(true);
+    const poll = res.headers.get("X-Last-Poll");
+    if (poll) document.getElementById("last-poll").dataset.since = poll;
+  }
+  catch { setLive(false, "OFFLINE"); return; }
+
+  const order = c => c.started || c.updated || "";  // stable order, so cards don't reshuffle on every update
+  const entries = Object.entries(data).sort((a, b) => order(b[1]).localeCompare(order(a[1])));
+  const moved = entries.filter(([k, c]) => cards.has(k) && cards.get(k).status !== placeOf(c));
+  const apply = () => render(entries);
+  if (moved.length && document.startViewTransition && !REDUCE) await document.startViewTransition(apply).finished.catch(() => {});
+  else apply();
+  if (!REDUCE) for (const [k, c] of moved) if (c.status === "pr_ready") confetti(cards.get(k).el);
+  first = false;
+
+  const vals = entries.map(([, c]) => c);
+  countTo(document.getElementById("st-agents"), vals.filter(c => c.status === "working").length, Math.round);
+  countTo(document.getElementById("st-prs"), vals.filter(c => placeOf(c) === "pr_ready").length, Math.round);
+  countTo(document.getElementById("st-blocked"), vals.reduce((s, c) => s + (c.blocked?.length || 0), 0), Math.round);
+  countTo(document.getElementById("st-cost"), vals.reduce((s, c) => s + (c.cost || 0), 0), v => `$${v.toFixed(2)}`);
+}
+
+document.getElementById("board").append(...COLUMNS.map(([status, label]) =>
+  el("section", { style: `--c: var(--${status})`, ariaLabel: label },
+    el("h2", {}, label, el("span", { className: "count", id: `n-${status}` }, "0")),
+    el("div", { id: `col-${status}` }))));
+const archive = document.getElementById("archive");
+archive.open = localStorage.getItem("archiveOpen") === "1";
+archive.addEventListener("toggle", () => localStorage.setItem("archiveOpen", archive.open ? "1" : "0"));
+
+const DOC_GROUPS = [["Agents", "plugin/agents/", "--working"], ["Skills", "plugin/skills/", "--pr_ready"], ["Prompts", "prompts/", "--orchestrator"]];
+const DOC_ICONS = { scout: "🔭", builder: "🔨", tester: "🧪", reviewer: "🔍", orchestrator: "🧠", lessons: "📚", explain: "✨", "pr-feedback": "💬" };
+
+// `code`, **bold** and [links](https://…)
+function inline(text) {
+  return text.split(/(`[^`]+`|\*\*.+?\*\*|\[[^\]]+\]\(https:\/\/[^)\s]+\))/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    if (part[0] === "`") return el("code", {}, part.slice(1, -1));
+    if (part[0] === "*") return el("strong", {}, ...inline(part.slice(2, -2)));
+    const [, label, href] = part.match(/^\[(.+)\]\((.+)\)$/);
+    return el("a", { href, target: "_blank", rel: "noopener" }, label);
+  });
+}
+
+// Markdown to DOM nodes, never HTML strings, so tags like <ticket> stay visible as text. Each line keeps its own line.
+// shortcut: headings, nested lists, code blocks and inline() only; use a library if the files need tables or images. Other syntax shows as typed.
+function markdown(text) {
+  const root = el("div", { className: "md" });
+  const stack = [{ indent: -1, node: root }];  // open list items, outermost first
+  const parentAt = indent => { while (stack.at(-1).indent >= indent) stack.pop(); return stack.at(-1).node; };
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const [, space, line] = lines[i].match(/^(\s*)(.*)$/);
+    const indent = space.length;
+    if (!line) continue;
+    const parent = parentAt(indent);
+    const item = line.match(/^([-*]|(\d+)\.)\s+(.*)$/), heading = line.match(/^(#{1,6})\s+(.*)$/);
+    if (line.startsWith("```")) {
+      const code = [];
+      while (++i < lines.length && !lines[i].trim().startsWith("```")) code.push(lines[i].startsWith(space) ? lines[i].slice(indent) : lines[i]);
+      parent.append(el("pre", {}, code.join("\n")));
+    } else if (item) {
+      const tag = item[2] ? "OL" : "UL";
+      let list = parent.lastElementChild;
+      if (list?.tagName !== tag) parent.append(list = el(tag, item[2] ? { start: Number(item[2]) } : {}));
+      const li = el("li", {}, ...inline(item[3]));
+      list.append(li);
+      stack.push({ indent, node: li });
+    } else if (heading) parent.append(el(`h${Math.min(6, heading[1].length + 2)}`, {}, ...inline(heading[2])));
+    else parent.append(el("p", {}, ...inline(line)));
+  }
+  return root;
+}
+console.assert(markdown("- a\n  1. `b`\n  c\n\n# <d>").innerHTML === '<ul><li>a<ol start="1"><li><code>b</code></li></ol><p>c</p></li></ul><h3>&lt;d&gt;</h3>', "markdown() is broken");
+
+function docCard({ path, text }, i, color) {
+  const [, meta = "", content] = text.match(/^(?:---\r?\n([\s\S]*?)\r?\n---\r?\n)?([\s\S]*)$/);
+  const field = name => meta.match(new RegExp(`^${name}:\\s*"?(.+?)"?$`, "m"))?.[1];
+  const name = field("name") || path.split("/").pop().replace(/\.md$/, "");
+  const lessons = path.startsWith("plugin/skills/lessons/repos/");
+  const purpose = lessons ? `Reviewed lessons for this repo: ${(content.match(/^- /gm) || []).length}`
+    : field("description") || content.trim().split("\n")[0].replace(/^[#\-\s]+/, "");
+  const model = field("model"), tools = field("tools")?.split(/,\s*/) || [];
+  return el("details", { className: "doc", style: `--i: ${i}; --c: ${name in AGENT_STAGE || name === "orchestrator" ? agentVar(name) : `var(${color})`}` },
+    el("summary", {},
+      el("span", { className: "icon", ariaHidden: "true" }, DOC_ICONS[name] || (lessons ? "📓" : "📄")),
+      el("span", { className: "name" }, el("b", {}, name), el("span", {}, path)),
+      el("p", { className: "purpose" }, purpose),
+      model || tools.length ? el("span", { className: "chips" }, model ? el("span", { className: "model" }, model) : null, ...tools.map(t => el("span", {}, t))) : null),
+    markdown(content));
+}
+
+async function loadDocs() {
+  const list = document.getElementById("docs-list");
+  try {
+    const res = await fetch("/api/docs");
+    if (!res.ok) throw new Error(await res.text());
+    const docs = await res.json();
+    list.replaceChildren(...DOC_GROUPS.map(([label, dir, color]) => {
+      const mine = docs.filter(d => d.path.startsWith(dir));
+      return el("section", { style: `--c: var(${color})` },
+        el("h2", {}, label, el("span", { className: "count" }, mine.length)),
+        el("div", { className: "docs-grid" }, ...mine.map((d, i) => docCard(d, i, color))));
+    }));
+  } catch (e) { list.replaceChildren(el("p", { className: "empty" }, `Could not load the files: ${e.message}`)); }
+}
+
+const TABS = ["board", "how", "docs"];
+function showTab(name) {
+  for (const t of TABS) document.getElementById(`tab-${t}`).setAttribute("aria-selected", t === name);
+  document.getElementById("board").hidden = document.getElementById("archive").hidden = name !== "board";
+  document.getElementById("how").hidden = name !== "how";
+  document.getElementById("docs").hidden = name !== "docs";
+  if (name === "docs") loadDocs();
+  history.replaceState(null, "", name === "board" ? location.pathname : `#${name}`);
+}
+for (const t of TABS) document.getElementById(`tab-${t}`).addEventListener("click", () => showTab(t));
+showTab(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "board");
+
+refresh();
+setInterval(refresh, 2000);
+setInterval(tick, 1000);
+</script>
+</body>
+</html>

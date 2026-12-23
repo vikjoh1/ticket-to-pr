@@ -1,0 +1,20 @@
+# Defaults. Your own settings go in config.local.toml (git-ignored), written by agentctl setup: any key there overrides this file.
+project_owner = "" # yours, from agentctl setup: your GitHub username for a personal board
+project_number = 0 # yours, from agentctl setup: the number in the board's URL
+trigger_label = "bot"
+
+# Only tickets whose trigger label was added by one of these users are picked up.
+allowed_labelers = [] # yours, from agentctl setup
+# Bots whose PR review comments ticket-to-pr also fixes. Only Copilot's inline comments ("Copilot"); its summary review
+# ("copilot-pull-request-reviewer") just restates them, or says "approval recommended".
+review_bots = ["Copilot"]
+# Repos the bot may work in.
+allowed_repos = [] # yours, from agentctl setup: ["owner/name", ...]
+
+# Your agent, "claude" (the default) or "copilot", from agentctl setup. Claude's limit is max_budget_usd, Copilot's max_ai_credits.
+agent = "claude"
+
+# Model for the orchestrator (spec + planning). Subagent models are set in plugin/agents/*.md (`model:`).
+orchestrator_model = "" # yours, from agentctl setup
+# docker-compose.yml mounts this folder: change it there too.
+work_dir = "~/.ticket-to-pr"
